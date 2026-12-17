@@ -1,17 +1,17 @@
-# Horizon Launcher Plus 1.4.1 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.4.2 — pełny polski launcher Horizona
 
 ## Pobieranie
 
-Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.1**
+Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.2**
 jest przekazywany bezpośrednio jako plik do pobrania, a po zmianie
 pliku `VERSION` automatyczny workflow GitHub Actions buduje go
-i publikuje w zakładce **Releases** jako **v1.4.1**.
+i publikuje w zakładce **Releases** jako **v1.4.2**.
 Program jest niepodpisany, więc SmartScreen może pokazać ostrzeżenie:
 „Więcej informacji → Uruchom mimo to". To główny punkt wejścia do gry:
 start, instalacja, instancje, wersje, mody i paczki, ustawienia widoku,
 serwery, logi i ustawienia launchera w jednym polskim interfejsie.
 
-Wersja 1.4.1 zachowuje odwzorowany w 1.4.0 referencyjny wygląd podany przez Jakuba:
+Wersja 1.4.2 zachowuje odwzorowany w 1.4.0 referencyjny wygląd podany przez Jakuba:
 ciemne granatowe okno z fioletową mgławicą i gwiazdkami, nagłówek
 **HORIZON LAUNCHER**, profil użytkownika (nazwa wybranego konta
 Microsoft i okrągły awatar z inicjałem) w prawym górnym rogu, sidebar
@@ -30,6 +30,20 @@ fioletu; świadomie inny motyw jest zachowany. Tło z mgławicą jest
 generowane raz do cache bitmapy, karty i przyciski rysują się tylko
 przy własnym odmalowaniu — bez animacji, timera hover i repaintu przy
 ruchu myszy, żeby nie mrugać na słabym laptopie.
+
+Wersja 1.4.2 naprawia zawieszanie interfejsu po starcie wykryte w teście
+1.4.1 na Windows Jakuba (okno otwierało się, ale watchdog zgłaszał brak
+odpowiedzi UI podczas odświeżania, a następny start pokazywał poprzednią
+awarię). Główny wątek jest przypięty do wątku komunikatów Windows
+(`runtime.LockOSThread`), watchdog alarmuje dopiero po wejściu w pętlę
+komunikatów i milczy podczas modalnych dialogów, a brak oficjalnego
+Horizona jest spokojnym statusem „Nie znaleziono oficjalnego Horizona —
+zainstaluj go w sekcji Instalacja”. Poprzednia nieprawidłowa sesja pokazuje
+baner z czytelną przyczyną po polsku (co się stało, prawdopodobna
+przyczyna, co zrobić) i przyciskami „Pokaż przyczynę”, „Otwórz logi”,
+„Ukryj” zamiast modalnego okna przed startem pętli. Klasyfikator rozpoznaje
+m.in. zawis UI, brak Horizona/instancji/konta, niezgodny lub brakujący mod,
+błąd konwersji .jar → .hmod, brak RAM, timeout CLI i panikę launchera.
 
 Wersja 1.4.1: **zoom bez limitu**. Przytrzymaj **C** i kręć kółkiem
 myszy — każde kręcenie przybliża bardziej, bez ściany 50×/1000×/

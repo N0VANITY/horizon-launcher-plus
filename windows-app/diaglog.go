@@ -61,6 +61,7 @@ type diagLogger struct {
 
 	prevCrash    bool
 	prevMarker   string
+	prevCause    crashCause
 	startedAt    time.Time
 	redactPrefix []string
 
@@ -166,6 +167,13 @@ func diagInitLimits(dataDir string, maxBytes int64, keep int,
 	if raw, err := os.ReadFile(l.markerPath); err == nil && len(raw) > 0 {
 		l.prevCrash = true
 		l.prevMarker = strings.TrimSpace(string(raw))
+		// Klasyfikuj poprzednią sesję PRZED dopisaniem nagłówka bieżącego
+		// startu, inaczej ogon logu miesza dwie sesje.
+		if tail, err := readFileTail(l.path, diagTailMaxBytes); err == nil {
+			l.prevCause = classifyCrashCause(previousSessionLog(tail))
+		} else {
+			l.prevCause = classifyCrashCause("")
+		}
 	}
 	marker := fmt.Sprintf("pid=%d start=%s wersja=%s",
 		os.Getpid(), l.startedAt.Format(time.RFC3339), launcherVersion)
@@ -499,9 +507,11 @@ func guardGo(op string, fn func(), onPanic func(err error)) {
 // ---------- watchdog zacięć UI ----------
 
 type uiWatchdog struct {
-	lastBeat atomic.Int64 // UnixNano
-	lastOp   atomic.Value // string
-	warned   atomic.Bool
+	lastBeat   atomic.Int64 // UnixNano
+	lastOp     atomic.Value // string
+	warned     atomic.Bool
+	armed      atomic.Bool // dopiero po wejściu w pętlę komunikatów
+	modalDepth atomic.Int32
 }
 
 func (w *uiWatchdog) beat(op string) {
@@ -512,9 +522,36 @@ func (w *uiWatchdog) beat(op string) {
 	w.warned.Store(false)
 }
 
+// arm włącza watchdog dopiero, gdy główny wątek wszedł w pętlę
+// komunikatów. Wcześniej (budowa okna, dialogi startowe) brak beatu nie
+// oznacza zawisu.
+func (w *uiWatchdog) arm(op string) {
+	w.beat(op)
+	w.armed.Store(true)
+}
+
+func (w *uiWatchdog) beginModal() {
+	w.modalDepth.Add(1)
+	w.beat(diagLastOp())
+}
+
+func (w *uiWatchdog) endModal() {
+	for {
+		depth := w.modalDepth.Load()
+		if depth <= 0 || w.modalDepth.CompareAndSwap(depth, depth-1) {
+			break
+		}
+	}
+	// Po modalnym dialogu timer UI mógł nie bić; zacznij liczyć od nowa.
+	w.beat(diagLastOp())
+}
+
 // check zwraca (czy_zacięcie, jak_długo, ostatnia_operacja). Ostrzega raz
 // na epizod zacięcia; kolejny beat resetuje ostrzeżenie.
 func (w *uiWatchdog) check(now time.Time, threshold time.Duration) (bool, time.Duration, string) {
+	if !w.armed.Load() || w.modalDepth.Load() > 0 {
+		return false, 0, ""
+	}
 	last := w.lastBeat.Load()
 	if last == 0 {
 		return false, 0, ""
@@ -535,7 +572,9 @@ func (w *uiWatchdog) check(now time.Time, threshold time.Duration) (bool, time.D
 
 var watchdog = &uiWatchdog{}
 
-// startWatchdog pilnuje wątku UI z osobnej goroutine. Beat ustawia timer UI.
+// startWatchdog pilnuje wątku UI z osobnej goroutine. Beat ustawia timer UI,
+// ale alarmy są uzbrojone dopiero przez watchdog.arm po wejściu w pętlę
+// komunikatów; modalne dialogi wstrzymują watchdog przez begin/endModal.
 func startWatchdog(stop <-chan struct{}) {
 	watchdog.beat("start")
 	guardGo("watchdog", func() {
@@ -623,6 +662,10 @@ func buildDiagnosticReport(status string) string {
 			time.Since(diag.startedAt).Seconds(),
 			map[bool]string{true: "NIEPRAWIDŁOWE", false: "czyste"}[diag.prevCrash])
 		b.WriteString("Plik logu: " + maskSecrets(diag.path) + "\n")
+	}
+	if diag != nil && diag.prevCrash {
+		b.WriteString("\n--- PRAWDOPODOBNA PRZYCZYNA POPRZEDNIEJ SESJI ---\n")
+		b.WriteString(maskSecrets(diag.prevCause.Text()) + "\n")
 	}
 	b.WriteString("\n--- STATUS ---\n")
 	b.WriteString(maskSecrets(strings.TrimSpace(status)) + "\n")

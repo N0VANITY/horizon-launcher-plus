@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -112,6 +113,15 @@ func handleCommand(id, code int) {
 		return
 	}
 	switch id {
+	case idCrashCauseShow:
+		if a.prevCrash {
+			messageBox(a.hwnd, a.prevCause.Text(), "Przyczyna poprzedniej awarii",
+				mbOK|mbIconInformation)
+		}
+	case idCrashCauseLogs:
+		a.switchSection(secLogs)
+	case idCrashCauseHide:
+		a.hideCrashBanner()
 	case idPlay:
 		a.play("", "")
 	case idSignIn:
@@ -647,6 +657,14 @@ func (a *launcherApp) applyPersonalization() {
 // ---------- start ----------
 
 func main() {
+	// Win32: kolejka komunikatów należy do wątku, który utworzył okno.
+	// Bez przypięcia Go może przenieść główną goroutine na inny wątek OS
+	// między CreateWindowEx a GetMessageW; okno wtedy otwiera się, ale
+	// timer/kliknięcia/postToUI trafiają do martwej kolejki i watchdog
+	// zgłasza zawis UI (log Jakuba z 1.4.1). Przypinamy od samego początku,
+	// przed callbackami i tworzeniem okna.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	args := os.Args[1:]
 	if len(args) > 0 && (args[0] == "--selftest" || args[0] == "--autotest") {
 		report, err := runLauncherSelfTest()
@@ -696,6 +714,9 @@ func main() {
 	}
 	app = &launcherApp{env: env, home: home, settings: settings,
 		settingsFile: settingsFile, prevCrash: prevCrash, startedAt: processStartedAt}
+	if diag != nil {
+		app.prevCause = diag.prevCause
+	}
 	// Personalizacja przed pierwszym oknem: motyw, akcent i czcionka
 	// obowiązują od razu, bez przebudowy kontrolek po starcie.
 	currentPalette = paletteForSettings(settings)
@@ -762,13 +783,10 @@ func main() {
 	proc(user32, "UpdateWindow").Call(hwnd)
 	diagTimed("start:pierwsze-okno", processStartedAt, nil)
 	if prevCrash {
-		if messageBox(hwnd,
-			"Poprzednie uruchomienie launchera zakończyło się nieprawidłowo (awaria albo zamknięcie siłowe).\n\n"+
-				"Log diagnostyczny zapisuje każdy etap, więc przyczyna powinna być w pliku.\n\n"+
-				"Otworzyć folder logów? Raport do wysłania znajdziesz też w sekcji „Logi i diagnostyka” → „Zapisz raport”.",
-			"Poprzednia awaria launchera", mbYesNo|mbIconWarning) == idYes {
-			openPath(diagLogsDir(dataDir))
-		}
+		// Bez modalnego okna przed pętlą komunikatów: baner z przyczyną
+		// pokaże się z kolejki UI po starcie pętli, a watchdog nie zgłosi
+		// fałszywego zawisu podczas dialogu.
+		app.postToUI(func(string, error) { app.showCrashBanner() })
 	}
 	if len(args) > 1 && args[0] == "--section" {
 		if n, err := strconv.Atoi(args[1]); err == nil && n >= 0 && n < secCount {
@@ -781,6 +799,8 @@ func main() {
 		}
 	}
 	var m msg
+	watchdog.arm("petla-komunikatow")
+	diagInfo("start", "pętla komunikatów uruchomiona")
 	for {
 		r, _, _ := proc(user32, "GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
 		if int32(r) <= 0 {

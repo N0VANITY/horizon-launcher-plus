@@ -208,6 +208,70 @@ func buildStartSection(a *launcherApp) {
 	a.buttonRaw(s, "Oficjalny", contentX+782, 782, 150, 36, idOpenOfficial)
 	a.lastPlayed = a.labelRaw(s, "", contentX+474, 712, 134, 20, false)
 	a.setColorRole(a.lastPlayed, colorRoleMuted)
+
+	// Baner poprzedniej awarii: ukryty przy czystym starcie, pokazywany
+	// raz z kolejki UI po wejściu w pętlę komunikatów. Zastępuje modalne
+	// okno przed pętlą i od razu pokazuje przyczynę po polsku.
+	bannerCard := a.groupRaw(s, "Poprzednia sesja nie zamknęła się czysto",
+		contentX, 680, contentW, 146)
+	a.markCrashBanner(bannerCard, idCrashCauseShow)
+	a.crashBannerText = a.labelRaw(s, "", contentX+24, 716, 568, 96, false)
+	a.markCrashBanner(a.crashBannerText, idCrashCauseShow)
+	a.markCrashBanner(a.buttonRaw(s, "Pokaż przyczynę", contentX+624, 706, 296, 34, idCrashCauseShow), idCrashCauseShow)
+	a.markCrashBanner(a.buttonRaw(s, "Otwórz logi", contentX+624, 746, 296, 34, idCrashCauseLogs), idCrashCauseLogs)
+	a.markCrashBanner(a.buttonRaw(s, "Ukryj", contentX+624, 786, 296, 34, idCrashCauseHide), idCrashCauseHide)
+}
+
+func isCrashBannerID(id int) bool {
+	return id == idCrashCauseShow || id == idCrashCauseLogs || id == idCrashCauseHide
+}
+
+func (a *launcherApp) markCrashBanner(hwnd uintptr, id int) {
+	if idx, ok := a.ctlByHwnd[hwnd]; ok && idx < len(a.ctls) {
+		a.ctls[idx].id = id
+		a.ctls[idx].visible = false
+	}
+}
+
+func (a *launcherApp) setCrashBannerVisible(visible bool) {
+	a.crashBanner = visible
+	for i := range a.ctls {
+		c := &a.ctls[i]
+		if !isCrashBannerID(c.id) {
+			continue
+		}
+		want := visible && a.section == secStart
+		if c.visible != want {
+			c.visible = want
+			showWindow(c.hwnd, want)
+			if want {
+				proc(user32, "InvalidateRect").Call(c.hwnd, 0, 0)
+			}
+		}
+	}
+	if visible && a.layoutW > 0 && a.layoutH > 0 {
+		a.layoutControls(a.layoutW, a.layoutH)
+	}
+}
+
+func (a *launcherApp) showCrashBanner() {
+	if !a.prevCrash {
+		return
+	}
+	cause := a.prevCause
+	if cause.Title == "" {
+		cause = classifyCrashCause("")
+		a.prevCause = cause
+	}
+	setText(a.crashBannerText, cause.Title+"\n"+cause.What+"\n"+cause.Action)
+	a.setStatus(cause.Short())
+	a.setCrashBannerVisible(true)
+	diagInfo("start", "pokazano baner przyczyny poprzedniej sesji: %s", cause.Kind)
+}
+
+func (a *launcherApp) hideCrashBanner() {
+	a.setCrashBannerVisible(false)
+	a.setStatus("Gotowe.")
 }
 
 func buildInstallSection(a *launcherApp) {
@@ -428,6 +492,10 @@ func (a *launcherApp) refreshOwnLog() {
 	}
 	guardGo("logi:podglad", func() {
 		text := diagTailLines(200)
+		if a.prevCrash {
+			text = "PRAWDOPODOBNA PRZYCZYNA POPRZEDNIEJ SESJI\n" +
+				a.prevCause.Text() + "\n\n--- SUROWY LOG ---\n" + text
+		}
 		a.postToUI(func(string, error) {
 			if a.section == secLogs {
 				setText(a.logEdit, crlf(text))
@@ -763,7 +831,9 @@ func (a *launcherApp) finishRefresh(gen uint64, partial bool) {
 	a.updateBusyUI()
 	a.updateHomeStatus()
 	a.persistStatusCache()
-	if partial {
+	if a.cli == "" {
+		a.setStatus("Nie znaleziono oficjalnego Horizona — zainstaluj go w sekcji Instalacja.")
+	} else if partial {
 		a.setStatus("Status częściowy — pokazuję ostatnie znane dane.")
 	} else {
 		a.setStatus("Gotowe.")

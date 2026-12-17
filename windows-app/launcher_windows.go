@@ -309,6 +309,10 @@ func showWindow(hwnd uintptr, show bool) {
 }
 
 func messageBox(parent uintptr, text, title string, flags uint32) int {
+	// Modalny dialog ma własną pętlę komunikatów; timer heartbeat okna
+	// głównego może wtedy nie bić, więc watchdog jest wstrzymany.
+	watchdog.beginModal()
+	defer watchdog.endModal()
 	r, _, _ := proc(user32, "MessageBoxW").Call(parent,
 		uintptr(unsafe.Pointer(utf16Ptr(text))),
 		uintptr(unsafe.Pointer(utf16Ptr(title))), uintptr(flags))
@@ -537,6 +541,9 @@ const (
 	idSetResetPersonalization = 4813
 	idProfile                 = 4901
 	idProfileAvatar           = 4902
+	idCrashCauseShow          = 4904
+	idCrashCauseLogs          = 4905
+	idCrashCauseHide          = 4906
 )
 
 // ---------- stan aplikacji ----------
@@ -585,6 +592,8 @@ type launcherApp struct {
 	building     bool
 	ctlByHwnd    map[uintptr]int
 	prevCrash    bool
+	prevCause    crashCause
+	crashBanner  bool
 	startedAt    time.Time
 	layoutScale  float64
 	layoutOffX   int32
@@ -628,15 +637,16 @@ type launcherApp struct {
 	busy        bool
 	gameRunning bool
 
-	statusLabel   uintptr
-	profileName   uintptr
-	profileAvatar uintptr
-	startBadge    uintptr
-	homeStatus    uintptr
-	gameStatus    uintptr
-	lastPlayed    uintptr
-	playBtn       uintptr
-	refreshBtn    uintptr
+	statusLabel     uintptr
+	profileName     uintptr
+	profileAvatar   uintptr
+	startBadge      uintptr
+	homeStatus      uintptr
+	crashBannerText uintptr
+	gameStatus      uintptr
+	lastPlayed      uintptr
+	playBtn         uintptr
+	refreshBtn      uintptr
 
 	homeInstanceCombo, homeVersionCombo, homeAccountCombo uintptr
 	homePresetCombo, joinCodeEdit, homeZoomHint           uintptr
@@ -856,6 +866,9 @@ func (a *launcherApp) switchSection(section int) {
 		for i := range a.ctls {
 			c := &a.ctls[i]
 			want := c.section == -1 || c.section == section
+			if isCrashBannerID(c.id) {
+				want = a.crashBanner && section == secStart
+			}
 			if c.visible != want {
 				c.visible = want
 				showWindow(c.hwnd, want)
@@ -958,12 +971,16 @@ func (a *launcherApp) handleJobs() {
 				job.after(job.msg, job.err)
 				return nil
 			}); err != nil {
-				a.setStatus("Błąd: " + err.Error())
-				messageBox(a.hwnd, err.Error(), "Błąd", mbOK|mbIconError)
+				cause := classifyCrashCause(err.Error())
+				a.setStatus(cause.Short())
+				messageBox(a.hwnd, cause.Text()+"\n\nSzczegół techniczny: "+err.Error(),
+					cause.Title, mbOK|mbIconError)
 			}
 		} else if job.err != nil {
-			a.setStatus("Błąd: " + job.err.Error())
-			messageBox(a.hwnd, job.err.Error(), "Błąd", mbOK|mbIconError)
+			cause := classifyCrashCause(job.err.Error())
+			a.setStatus(cause.Short())
+			messageBox(a.hwnd, cause.Text()+"\n\nSzczegół techniczny: "+job.err.Error(),
+				cause.Title, mbOK|mbIconError)
 		} else if job.msg != "" {
 			a.setStatus(job.msg)
 		}

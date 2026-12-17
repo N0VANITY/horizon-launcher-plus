@@ -82,11 +82,15 @@ func TestDiagLogCloseDrainRotatesBacklog(t *testing.T) {
 func TestDiagCrashMarker(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := diagInit(dir)
-	l.log("INFO", "graj", "etap przed awarią")
+	l.log("INFO", "odswiezanie", "etap lokalny: cli=false instancji=0")
+	l.log("WARN", "watchdog", "Wątek UI nie odpowiada od 3.941s. Ostatnia operacja: odswiezanie")
 	l.close(false) // symulacja wywalenia
 	l2, prev := diagInit(dir)
 	if !prev {
 		t.Fatal("drugi start powinien wykryć nieprawidłowe zamknięcie")
+	}
+	if l2.prevCause.Kind != "ui-odswiezanie-brak-horizona" {
+		t.Fatalf("prevCause=%q, chcę ui-odswiezanie-brak-horizona", l2.prevCause.Kind)
 	}
 	l2.close(true)
 	l3, prev3 := diagInit(dir)
@@ -167,6 +171,19 @@ func TestGuardRecoversPanic(t *testing.T) {
 func TestWatchdogDetectsStuckUI(t *testing.T) {
 	w := &uiWatchdog{}
 	now := time.Now()
+	// Przed wejściem w pętlę komunikatów watchdog nie alarmuje.
+	w.lastBeat.Store(now.Add(-30 * time.Second).UnixNano())
+	if stuck, _, _ := w.check(now, 3*time.Second); stuck {
+		t.Fatal("watchdog alarmuje przed uzbrojeniem (start/modal)")
+	}
+	w.arm("petla-komunikatow")
+	// Podczas modalnego dialogu też nie alarmuje.
+	w.beginModal()
+	w.lastBeat.Store(now.Add(-30 * time.Second).UnixNano())
+	if stuck, _, _ := w.check(now, 3*time.Second); stuck {
+		t.Fatal("watchdog alarmuje podczas modalnego dialogu")
+	}
+	w.endModal()
 	w.lastBeat.Store(now.Add(-5 * time.Second).UnixNano())
 	w.lastOp.Store("graj:start-procesu")
 	stuck, silent, op := w.check(now, 3*time.Second)

@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.4.1 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.4.2 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -10,9 +10,43 @@ był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
 poniżej — nie publikujemy jej jako finalnej. Release **v1.3.0** jest
 opublikowany, podobnie **v1.3.1**; wersja **1.4.0** odwzorowała
 referencyjny ciemny granatowo-fioletowy wygląd podany przez Jakuba,
-a **1.4.1** robi zoom praktycznie bez końca (niżej). Gotowy `.exe`
-1.4.1 jest przekazywany Jakubowi bezpośrednio w czacie, a zmiana
-`VERSION` na `1.4.1` ma uruchomić workflow publikujący Release v1.4.1.
+**1.4.1** robi zoom praktycznie bez końca, a **1.4.2** naprawia
+zawieszanie UI po starcie z testu Jakuba (niżej). Gotowy `.exe`
+1.4.2 jest przekazywany Jakubowi bezpośrednio w czacie, a zmiana
+`VERSION` na `1.4.2` ma uruchomić workflow publikujący Release v1.4.2.
+
+## Naprawa zawieszania UI 1.4.2
+
+Test 1.4.1 na Windows Jakuba (2026-12-17): okno utworzone w 78 ms,
+odświeżanie etapowe, etap lokalny `cli=false instancji=0`, po ~6 s
+watchdog „Wątek UI nie odpowiada od 3.941s. Ostatnia operacja:
+odswiezanie”; drugi start wykrył poprzednie nieprawidłowe zamknięcie
+i znów watchdog 3.648 s. Diagnoza z kodu: brak `runtime.LockOSThread`
+(główna goroutine mogła przejść na inny wątek OS niż kolejka komunikatów
+okna) oraz modalny komunikat poprzedniej awarii przed pętlą komunikatów,
+po ustawieniu timera heartbeat.
+
+- `runtime.LockOSThread()` na samym początku `main()`, przed callbackami
+  i tworzeniem okna; test regresji źródłowej pilnuje kolejności.
+- Watchdog uzbrajany dopiero przy wejściu w pętlę komunikatów
+  (`watchdog.arm`), wstrzymywany podczas modalnych dialogów
+  (`beginModal`/`endModal` w `messageBox`).
+- Brak oficjalnego Horizona = spokojny status „Nie znaleziono
+  oficjalnego Horizona — zainstaluj go w sekcji Instalacja”, bez zawisu.
+- Poprzednia nieprawidłowa sesja: baner na Starcie z przyczyną po polsku
+  i przyciskami „Pokaż przyczynę” / „Otwórz logi” / „Ukryj”, pokazywany
+  raz z kolejki UI po starcie pętli; czyste zamknięcie X usuwa
+  `session.running`, więc kolejny start nie pokazuje awarii.
+- Klasyfikator przyczyny (`crashcause.go`) dla logu poprzedniej sesji
+  i bieżących błędów: zawis UI przy odświeżaniu, brak Horizona,
+  brak instancji/konta, mod niezgodny/wymaga portu, brak wymaganego
+  moda, błąd konwersji .jar → .hmod, brak RAM/przeciążenie, timeout CLI,
+  panika, nieznana. Dla logu Jakuba komunikat mówi wprost o zawieszeniu
+  interfejsu po starcie i braku Horizona/instancji oraz poprawce 1.4.2;
+  nie obwinia RAM ani moda. Przyczyna jest też na górze podglądu logu
+  i w raporcie diagnostycznym; surowy log zostaje poniżej.
+- Wygląd 1.4.1, profil, personalizacja, zoom bez limitu, mody/konwersja,
+  LOD, legalne logowanie i optymalizacje bez zmian; linia wersji 1.4.x.
 
 ## Zoom bez limitu 1.4.1
 

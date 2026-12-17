@@ -456,7 +456,7 @@ func formatHomeStatus(d homeStatusData) string {
 	if d.CLIFound {
 		b.WriteString("✓ Oficjalny Horizon: gotowy\n")
 	} else {
-		b.WriteString("! Oficjalny Horizon: nie znaleziono — przejdź do „Instalacja i aktualizacje”\n")
+		b.WriteString("! Nie znaleziono oficjalnego Horizona — zainstaluj go w sekcji Instalacja\n")
 	}
 	if d.InstanceName != "" {
 		fmt.Fprintf(&b, "✓ Instancja: %s\n", d.InstanceName)

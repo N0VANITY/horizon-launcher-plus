@@ -77,6 +77,30 @@ func TestLightweightGUIPath(t *testing.T) {
 	if !strings.Contains(string(main), `"SetTimer").Call(hwnd, 1, 1000, 0)`) {
 		t.Error("timer UI nie jest ograniczony do heartbeat 1000 ms")
 	}
+	// Regresja 1.4.1 (log Jakuba): główna goroutine musi być przypięta do
+	// wątku OS przed callbackami/oknem, inaczej kolejka komunikatów
+	// okna jest martwa i watchdog zgłasza zawis UI po starcie.
+	mainSrc := string(main)
+	if idx := strings.Index(mainSrc, "func main() {"); idx >= 0 {
+		mainSrc = mainSrc[idx:]
+	}
+	lockIdx := strings.Index(mainSrc, "runtime.LockOSThread()")
+	createIdx := strings.Index(mainSrc, "createWindowEx(0, className")
+	callbackIdx := strings.Index(mainSrc, "syscall.NewCallback(wndProc)")
+	if lockIdx < 0 || createIdx < 0 || callbackIdx < 0 ||
+		lockIdx > createIdx || lockIdx > callbackIdx {
+		t.Error("brak runtime.LockOSThread przed utworzeniem okna/callbackiem")
+	}
+	if !strings.Contains(mainSrc, "watchdog.arm(") {
+		t.Error("watchdog nie jest uzbrajany dopiero przy pętli komunikatów")
+	}
+	if strings.Contains(mainSrc, "Poprzednia awaria launchera") {
+		t.Error("poprzednia awaria nadal pokazuje modalne okno przed pętlą")
+	}
+	if !strings.Contains(src, "showCrashBanner") ||
+		!strings.Contains(src, "Pokaż przyczynę") {
+		t.Error("brak banera przyczyny poprzedniej sesji")
+	}
 }
 
 // Etapowa publikacja: nieaktualna generacja jest ignorowana, a błąd

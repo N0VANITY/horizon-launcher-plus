@@ -227,8 +227,8 @@ func TestHomeStatusIsShortAndPathFree(t *testing.T) {
 	}
 }
 
-func TestVersionIs141(t *testing.T) {
-	if launcherVersion != "1.4.1" {
+func TestVersionIs142(t *testing.T) {
+	if launcherVersion != "1.4.2" {
 		t.Fatalf("launcherVersion = %s", launcherVersion)
 	}
 	// Paczka zoomu 1.4.1: logarytmiczny zoom bez limitu; uses.json
