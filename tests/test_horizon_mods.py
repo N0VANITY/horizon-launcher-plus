@@ -357,7 +357,7 @@ class PresetTest(unittest.TestCase):
                 "lodDistance:0\ngpuCulling:auto\n", encoding="utf-8")
             record = hm.apply_preset(inst, "zbalansowany")
             self.assertEqual(record["lod_distance_chunki"], 256)
-            self.assertEqual(record["zoom_cel_x"], 50)
+            self.assertEqual(record["zoom_cel_x"], 1000000)
             graphics = (inst / "horizon-graphics.txt").read_text(encoding="utf-8")
             options = (inst / "options.txt").read_text(encoding="utf-8")
             self.assertIn("lodDistance:256", graphics)
@@ -370,7 +370,7 @@ class PresetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             record = hm.apply_preset(Path(td), "maksymalny")
             self.assertEqual(record["lod_distance_chunki"], 1024)
-            self.assertEqual(record["zoom_cel_x"], 100)
+            self.assertEqual(record["zoom_cel_x"], 1000000)
 
 
 class CliTest(unittest.TestCase):
@@ -469,3 +469,43 @@ class ExtraSecurityRulesTest(unittest.TestCase):
                 "data/case/recipes/x.json": "{}",
             })
             self.assertEqual(hm.analyze_jar(jar).verdict, "odrzucony")
+
+
+class BuiltinZoomTest(unittest.TestCase):
+    def test_scroll_bez_limitu_produktowego(self):
+        z = hm.BUILTIN_ZOOM_START
+        for _ in range(60):
+            z = hm.zoom_factor_after_scroll(z, 1)
+        self.assertGreater(z, 50)
+        self.assertGreater(z, 10000)
+        self.assertEqual(hm.zoom_factor_after_scroll(hm.BUILTIN_ZOOM_MAX_SAFETY, 100),
+                         hm.BUILTIN_ZOOM_MAX_SAFETY)
+        self.assertEqual(hm.zoom_factor_after_scroll(hm.BUILTIN_ZOOM_MIN, -100),
+                         hm.BUILTIN_ZOOM_MIN)
+
+    def test_pakiet_i_instalacja_idempotentna(self):
+        pkg = hm.builtin_zoom_package()
+        self.assertEqual(pkg, hm.builtin_zoom_package())
+        with zipfile.ZipFile(__import__("io").BytesIO(pkg)) as zf:
+            names = zf.namelist()
+            src = zf.read("src/lib.rs").decode()
+        self.assertIn("horizon-mod.toml", names)
+        self.assertIn("src/lib.rs", names)
+        self.assertIn("key.keyboard.c", src)
+        with tempfile.TemporaryDirectory() as td:
+            inst = Path(td)
+            st = hm.install_builtin_zoom(inst)
+            self.assertTrue(st["installed"] and st["enabled"] and st["up_to_date"])
+            self.assertIn("mod.horizon_plus_zoom:true",
+                          (inst / "horizon-mods.txt").read_text(encoding="utf-8"))
+            self.assertEqual(hm.install_builtin_zoom(inst), st)
+
+    def test_nie_nadpisuje_cudzego_pliku(self):
+        with tempfile.TemporaryDirectory() as td:
+            inst = Path(td)
+            dest = inst / "horizon-native-mods" / "horizon_plus_zoom.hmod"
+            dest.parent.mkdir(parents=True)
+            dest.write_bytes(b"cudzy mod")
+            with self.assertRaises(hm.ModToolError):
+                hm.install_builtin_zoom(inst)
+            self.assertEqual(dest.read_bytes(), b"cudzy mod")

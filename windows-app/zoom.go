@@ -1,0 +1,214 @@
+package main
+
+// Wbudowany, praktycznie nielimitowany zoom (od wersji 1.2.0).
+//
+// Źródło własnego moda zoomu jest osadzone w .exe (go:embed, katalog
+// zoommod/). Launcher sam pakuje je do .hmod, instaluje do
+// horizon-native-mods/ wybranej instancji i włącza linią
+// mod.horizon_plus_zoom:true w horizon-mods.txt. Oficjalny launcher
+// Horizona kompiluje ten kod natywny na komputerze gracza (jednorazowa
+// zgoda w naszym GUI, potem --trust-native-code). Użytkownik nie pobiera
+// żadnego osobnego moda.
+//
+// W grze: przytrzymaj C i kręć kółkiem myszy. Scroll mnoży powiększenie
+// bez limitu produktowego 10x/50x; jedyny bezpiecznik to 1 000 000x
+// (ochrona przed przepełnieniem float). Silnik może przycinać skrajne
+// FOV przy projekcji — to ograniczenie renderera, nie ustawienie moda.
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+//go:embed zoommod/horizon-mod.toml zoommod/Cargo.toml zoommod/src/lib.rs zoommod/assets/horizon_plus_zoom/lang/en_us.json zoommod/assets/horizon_plus_zoom/lang/pl_pl.json
+var builtinZoomFS embed.FS
+
+const (
+	builtinZoomModID      = "horizon_plus_zoom"
+	builtinZoomVersion    = "1.2.0"
+	builtinZoomKeyLabel   = "C"
+	builtinZoomStart      = 4.0
+	builtinZoomMin        = 1.25
+	builtinZoomMaxSafety  = 1_000_000.0
+	builtinZoomScrollStep = 1.25
+)
+
+// zoomFactorAfterScroll — ta sama logika co w zoommod/src/lib.rs.
+func zoomFactorAfterScroll(current, steps float64) float64 {
+	if math.IsNaN(current) || math.IsInf(current, 0) ||
+		math.IsNaN(steps) || math.IsInf(steps, 0) {
+		return builtinZoomStart
+	}
+	z := current * math.Pow(builtinZoomScrollStep, steps)
+	if z < builtinZoomMin {
+		return builtinZoomMin
+	}
+	if z > builtinZoomMaxSafety {
+		return builtinZoomMaxSafety
+	}
+	return z
+}
+
+// builtinZoomPackage pakuje osadzone źródło moda do deterministycznego .hmod.
+func builtinZoomPackage() ([]byte, error) {
+	var files []string
+	err := fs.WalkDir(builtinZoomFS, "zoommod", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, path := range files {
+		data, err := builtinZoomFS.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		name := strings.TrimPrefix(path, "zoommod/")
+		hdr := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		hdr.Modified = time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func builtinZoomDest(instance string) string {
+	return filepath.Join(instance, "horizon-native-mods", builtinZoomModID+".hmod")
+}
+
+// isOurZoomPackage sprawdza, czy istniejący plik to nasz mod (manifest
+// z naszym id i nazwą), a nie cudzy mod o tej samej nazwie pliku.
+func isOurZoomPackage(data []byte) bool {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return false
+	}
+	for _, f := range zr.File {
+		if f.Name != "horizon-mod.toml" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return false
+		}
+		raw := make([]byte, 8192)
+		n, _ := rc.Read(raw)
+		rc.Close()
+		text := string(raw[:n])
+		return strings.Contains(text, `id = "`+builtinZoomModID+`"`) &&
+			strings.Contains(text, "Horizon Plus Zoom")
+	}
+	return false
+}
+
+type BuiltinZoomStatus struct {
+	Installed bool
+	Enabled   bool
+	UpToDate  bool
+	Foreign   bool // plik o naszej nazwie, ale nie nasz — nie nadpisujemy
+	Path      string
+}
+
+func builtinZoomStatus(instance string) BuiltinZoomStatus {
+	st := BuiltinZoomStatus{Path: builtinZoomDest(instance)}
+	pkg, err := builtinZoomPackage()
+	if err != nil {
+		return st
+	}
+	if data, err := os.ReadFile(st.Path); err == nil {
+		st.Installed = true
+		sum := sha256.Sum256(data)
+		ours := sha256.Sum256(pkg)
+		st.UpToDate = hex.EncodeToString(sum[:]) == hex.EncodeToString(ours[:])
+		st.Foreign = !st.UpToDate && !isOurZoomPackage(data)
+	}
+	if data, err := os.ReadFile(filepath.Join(instance, "horizon-mods.txt")); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if m := modsTxtLineRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil &&
+				m[1] == builtinZoomModID {
+				st.Enabled = m[2] == "true"
+			}
+		}
+	}
+	return st
+}
+
+func (s BuiltinZoomStatus) Describe() string {
+	switch {
+	case s.Foreign:
+		return "Wbudowany zoom: w instancji jest inny plik horizon_plus_zoom.hmod — nie nadpisuję go. Usuń go ręcznie, jeśli chcesz zoom z launchera."
+	case s.Installed && s.Enabled && s.UpToDate:
+		return "Wbudowany zoom: zainstalowany i włączony. W grze przytrzymaj C i kręć kółkiem myszy — bez limitu 10×/50×."
+	case s.Installed && s.Enabled:
+		return "Wbudowany zoom: zainstalowany (starsza wersja) i włączony. Zaktualizuje się przy uruchomieniu gry. Klawisz: C + kółko myszy."
+	case s.Installed:
+		return "Wbudowany zoom: zainstalowany, ale wyłączony. Włączy się przy uruchomieniu gry (klawisz C + kółko myszy)."
+	default:
+		return "Wbudowany zoom: zainstaluje się sam przy uruchomieniu gry. W grze przytrzymaj C i kręć kółkiem myszy — bez limitu 10×/50×."
+	}
+}
+
+// installBuiltinZoom instaluje/aktualizuje osadzony mod i włącza go.
+// Idempotentne; cudzych plików nie nadpisuje.
+func installBuiltinZoom(instance string) (BuiltinZoomStatus, error) {
+	if strings.TrimSpace(instance) == "" {
+		return BuiltinZoomStatus{}, fmt.Errorf("Brak wybranej instancji — nie mam gdzie zainstalować wbudowanego zoomu.")
+	}
+	st := builtinZoomStatus(instance)
+	if st.Foreign {
+		return st, fmt.Errorf("W instancji jest inny plik %s, który nie jest zoomem z tego launchera. Nie nadpisuję cudzych modów — usuń go ręcznie albo zmień nazwę.", st.Path)
+	}
+	pkg, err := builtinZoomPackage()
+	if err != nil {
+		return st, err
+	}
+	if !st.UpToDate {
+		if err := os.MkdirAll(filepath.Dir(st.Path), 0o755); err != nil {
+			return st, err
+		}
+		if _, err := backupConfigFiles(instance,
+			[]string{"horizon-mods.txt", filepath.Join("horizon-native-mods", builtinZoomModID+".hmod")},
+			time.Now()); err != nil {
+			return st, err
+		}
+		tmp := st.Path + ".tmp"
+		if err := os.WriteFile(tmp, pkg, 0o644); err != nil {
+			return st, err
+		}
+		if err := os.Rename(tmp, st.Path); err != nil {
+			return st, err
+		}
+	}
+	if err := setModEnabledBackup(instance, builtinZoomModID, true, false); err != nil {
+		return builtinZoomStatus(instance), err
+	}
+	return builtinZoomStatus(instance), nil
+}

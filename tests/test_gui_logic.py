@@ -228,7 +228,7 @@ class PresetGuiTest(unittest.TestCase):
                          ["wydajnosc", "zbalansowany", "daleki-widok",
                           "maksymalny"])
         self.assertIn("LOD) 256", choices[1]["opis_pelny"])
-        self.assertIn("zoom do 50×", choices[1]["opis_pelny"])
+        self.assertIn("wbudowany zoom bez limitu", choices[1]["opis_pelny"])
         with tempfile.TemporaryDirectory() as td:
             inst = make_instance(Path(td))
             (inst / "horizon-graphics.txt").write_text(

@@ -733,7 +733,7 @@ func analyzeJar(path string) (*JarReport, error) {
 	case "zoom":
 		rep.Verdict = "niepotrzebny"
 		rep.Reasons = append(rep.Reasons,
-			"Zoom w Javie zastępuje oficjalny mod Zoom Horizona (do 10×) albo Navi's Camera (do 50×).")
+			"Zoom w Javie zastępuje wbudowany zoom Horizon Launcher Plus (C + kółko, bez limitu 10×/50×).")
 		return rep, nil
 	case "library":
 		rep.Verdict = "niepotrzebny"
@@ -1433,13 +1433,13 @@ type Preset struct {
 
 var presets = []Preset{
 	{"wydajnosc", "Wydajność",
-		"Maksymalne FPS: skromny render distance, LOD 64, zoom do 10×.", 8, 64, 10},
+		"Maksymalne FPS: skromny render distance, LOD 64, wbudowany zoom bez limitu (C + kółko).", 8, 64, 1000000},
 	{"zbalansowany", "Zbalansowany (polecany)",
-		"Polecany start: render 12 + LOD 256 (przykład z dokumentacji Horizona), zoom do 50×.", 12, 256, 50},
+		"Polecany start: render 12 + LOD 256 (przykład z dokumentacji Horizona), wbudowany zoom bez limitu (C + kółko).", 12, 256, 1000000},
 	{"daleki-widok", "Daleki widok",
-		"Daleko widać: render 16 + LOD 512, zoom do 50×. Wymaga mocniejszego GPU.", 16, 512, 50},
+		"Daleko widać: render 16 + LOD 512, wbudowany zoom bez limitu (C + kółko). Wymaga mocniejszego GPU.", 16, 512, 1000000},
 	{"maksymalny", "Maksymalny",
-		"LOD 1024 chunków i cel zoomu 100× (100× wymaga własnego moda WASM). Na zintegrowanym GPU Horizon sam ograniczy daleki teren.", 16, 1024, 100},
+		"LOD 1024 chunków i wbudowany zoom bez limitu (C + kółko). Na zintegrowanym GPU Horizon sam ograniczy daleki teren.", 16, 1024, 1000000},
 }
 
 func presetByKey(key string) (Preset, bool) {
@@ -1452,12 +1452,13 @@ func presetByKey(key string) (Preset, bool) {
 }
 
 func (p Preset) FullDescription() string {
-	return fmt.Sprintf("%s: render distance %d chunków, daleki teren (LOD) %d chunków, zoom do %d×. %s",
-		p.Label, p.RenderDistance, p.LodDistance, p.ZoomMaxX, p.Opis)
+	return fmt.Sprintf("%s: render distance %d chunków, daleki teren (LOD) %d chunków, wbudowany zoom bez limitu (przytrzymaj C i kręć kółkiem). %s",
+		p.Label, p.RenderDistance, p.LodDistance, p.Opis)
 }
 
-const zoomNote = "Oficjalny mod Zoom Horizona: do 10×. Navi's Camera: do 50×. " +
-	"100× wymaga własnego moda WASM. Zoom powiększa tylko to, co gra już rysuje — daleki teren daje LOD, nie zoom."
+const zoomNote = "Wbudowany zoom Horizon Launcher Plus: przytrzymaj C i kręć kółkiem myszy. " +
+	"Bez limitu produktowego 10×/50× (bezpiecznik numeryczny 1 000 000×). " +
+	"Zoom powiększa tylko to, co gra już rysuje — daleki teren daje LOD, nie zoom."
 
 func mergeKeyValueFile(path string, updates map[string]string) error {
 	var lines []string

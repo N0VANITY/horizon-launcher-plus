@@ -1,4 +1,4 @@
-# Horizon Launcher Plus 1.1.0 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.2.0 — pełny polski launcher Horizona
 
 ## Pobieranie
 
@@ -8,11 +8,14 @@ może pokazać ostrzeżenie: „Więcej informacji → Uruchom mimo to". To gł�
 wersje, mody i paczki, ustawienia widoku, serwery, logi i ustawienia
 launchera w jednym nowoczesnym, ciemnym polskim interfejsie.
 
-Wersja 1.1.0 odświeża GUI: granatowe tło, karty sekcji, gradientowy
-akcent fiolet–cyjan, wyraźną aktywną nawigację, większy miętowo-cyjanowy
-przycisk GRAJ, stany hover/focus/pressed/disabled oraz skalowanie układu
-i fontów przy zmianie rozmiaru okna i DPI. Funkcje i legalne logowanie
-przez oficjalny Horizon pozostają bez zmian.
+Wersja 1.2.0 dodaje **wbudowany, praktycznie nielimitowany zoom**: w grze
+przytrzymaj klawisz **C** i kręć kółkiem myszy — bez limitu 10×/50×
+(jedyny bezpiecznik to 1 000 000× przeciw przepełnieniu liczb). Zoom jest
+osadzony w pliku `.exe`, sam instaluje się i włącza dla wybranej instancji
+przy uruchomieniu gry; pierwszy raz oficjalny launcher Horizona kompiluje
+jego kod natywny po jednorazowej zgodzie w launcherze. Nie trzeba pobierać
+żadnego osobnego moda. GUI z wersji 1.1.0 i legalne logowanie przez
+oficjalny Horizon pozostają bez zmian.
 
 Silnik gry, logowanie Microsoft, weryfikacja własności Minecraft: Java
 Edition, pobieranie plików z Mojanga i podpisane aktualizacje wykonuje
@@ -32,8 +35,9 @@ Java Edition.
 - **Mody i paczki** — przeciągnij `.jar/.mrpack/.hmod/.zip`: polski raport
   zgodności, konwersja z cache przy instalacji, rejestr/Modrinth,
   resource/shader/data packi.
-- **Ustawienia gry** — presety, render distance, LOD do 1024, zoom
-  (10× oficjalnie, 50× Navi's Camera), kopie konfiguracji.
+- **Ustawienia gry** — presety, render distance, LOD do 1024, wbudowany
+  zoom bez limitu (C + kółko myszy) ze statusem i przyciskiem instalacji,
+  kopie konfiguracji.
 - **Serwery** — multiplayer i serwery dedykowane (podstawy przez CLI).
 - **Logi i diagnostyka** — logi, autotest, benchmark FPS.
 - **Ustawienia launchera** — lokalne preferencje w
@@ -44,7 +48,9 @@ Autotest: `horizon-launcher-plus.exe --selftest` (raport obok programu).
 ## Uczciwie o ograniczeniach
 
 Kod Java modów nie wykona się w Horizonie — automatycznie przechodzą dane
-i assety, logika wymaga portu. Zoom 100× wymaga własnego moda WASM.
+i assety, logika wymaga portu. Wbudowany zoom nie ma limitu produktowego;
+przy skrajnych powiększeniach silnik może przycinać FOV przy projekcji,
+a zoom powiększa tylko teren już rysowany (daleki widok daje LOD).
 Parytet FPS wymaga pomiaru na Twoim komputerze (`BENCHMARK.md`). Pełny
 panel serwerów, Wardrobe/Shop i zaproszenia Tailscale są tylko
 w oficjalnym GUI Horizona — tabela parytetu w `STATUS.md`.
@@ -55,8 +61,8 @@ w oficjalnym GUI Horizona — tabela parytetu w `STATUS.md`.
 cd windows-app && python3 tools/make_resources.py
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
   -ldflags="-s -w -H windowsgui" -o ../dist/horizon-launcher-plus.exe .
-go test ./...                              # 19 testów Go
-python3 -m unittest discover -s ../tests   # 50 testów Pythona (rdzeń)
+go test ./...                              # 24 testy Go
+python3 -m unittest discover -s ../tests   # 53 testy Pythona (rdzeń)
 ```
 
 

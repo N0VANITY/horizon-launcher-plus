@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.1.0 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.2.0 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`; gotowy plik `.exe` jest publikowany
@@ -12,15 +12,31 @@ Zbudowano więc nowy program będący głównym punktem wejścia do gry, w któr
 mody są jedną z dziewięciu sekcji:
 
 - **`dist/horizon-launcher-plus.exe`** — PE32+ executable (GUI) x86-64,
-  6328320 bajtów (6,0 MiB), Go 1.22.12, Win32 bez CGO,
+  6412288 bajtów (6,1 MiB), Go 1.22.12, Win32 bez CGO,
   nowoczesny ciemny polski interfejs z nawigacją boczną, ikoną
-  i VERSIONINFO 1.1.0.
-- SHA-256: `e6e7f849c2b457a0f6e814889b1e7c65fe11192eb1e953e48eb4c5758607105f` (też w `dist/horizon-launcher-plus.exe.sha256`).
+  i VERSIONINFO 1.2.0.
+- SHA-256: `00587c682b06694301872e915811339b5f337904c5cfcc4fb78af117f67588a2` (też w `dist/horizon-launcher-plus.exe.sha256`).
 - Plik jest **niepodpisany** — SmartScreen: „Więcej informacji → Uruchom
   mimo to".
 - Autotest: `horizon-launcher-plus.exe --selftest` zapisuje
   `horizon-launcher-plus-selftest.txt` obok programu.
 - Zrzut GUI (Wine/Xvfb): `dist/horizon-launcher-plus-gui.png`.
+
+## Wbudowany zoom 1.2.0
+
+Własny mod zoomu (`windows-app/zoommod/`, id `horizon_plus_zoom`) jest
+osadzony w `.exe` przez `go:embed`. Launcher pakuje go do `.hmod`,
+instaluje do `horizon-native-mods/` wybranej instancji, włącza linią
+`mod.horizon_plus_zoom:true` i przed grą wywołuje oficjalne
+`native-build --trust-native-code` (jednorazowa zgoda w GUI, bo kod
+natywny działa bez piaskownicy). Cudzych plików o tej samej nazwie nie
+nadpisuje. W grze: przytrzymaj **C** i kręć kółkiem — scroll mnoży
+powiększenie bez limitu produktowego 10×/50×; bezpiecznik numeryczny
+1 000 000×. Mechanizm: publiczne API Horizona (`zoom` hook +
+`mouse_scrolling` + rejestracja klawisza), implementacja własna.
+Silnik może przycinać skrajne FOV przy projekcji; zoom powiększa tylko
+rysowany teren. Kompilacja moda i działanie w grze wymagają testu na
+Windows/koncie Jakuba (brak cargo/Horizona w tym środowisku).
 
 ## Redesign GUI 1.1.0
 
@@ -87,7 +103,8 @@ Nie wyciągamy tokenów ani danych logowania; nie używamy wewnętrznego
 6. **Ustawienia gry** — presety Wydajność/Zbalansowany/Daleki widok/
    Maksymalny, własny render 2–64 i LOD 0/64/128/256/512/1024 (tylko
    zweryfikowane klucze `renderDistance`/`lodDistance`), kopie zapasowe
-   i przywracanie konfiguracji, wyjaśnienie zoomu.
+   i przywracanie konfiguracji, status i instalacja wbudowanego zoomu
+   bez limitu (C + kółko myszy).
 7. **Serwery** — lista/dodawanie/usuwanie/dołączanie multiplayer przez CLI
    (lokalna lista bez Horizona), serwery dedykowane: tworzenie (z akceptacją
    EULA), start/stop/status/logi, zapominanie.
@@ -126,9 +143,12 @@ Nie wyciągamy tokenów ani danych logowania; nie używamy wewnętrznego
   w Horizonie.** Automatycznie przenosimy dane i assety; logika wymaga
   ręcznego portu. Raport mówi: działa / częściowo / wymaga portu /
   niepotrzebny. Konwersja przy instalacji + cache = zero kosztu w grze.
-- Zoom: oficjalny mod 10×, Navi's Camera 50×; **100× nie istnieje** (wymaga
-  własnego moda WASM). Zoom nie pokazuje niewczytanego terenu — daleki
-  widok daje LOD do 1024 chunków (uproszczony teren, może kosztować FPS).
+- Zoom jest wbudowany (1.2.0) i nie ma limitu produktowego 10×/50×;
+  bezpiecznik numeryczny moda to 1 000 000×, a silnik może przycinać
+  skrajne FOV przy projekcji. Zoom nie pokazuje niewczytanego terenu —
+  daleki widok daje LOD do 1024 chunków (uproszczony teren, może
+  kosztować FPS). Pierwsza budowa moda natywnego wymaga jednorazowej
+  zgody i pobrania SDK/toolchaina przez oficjalny launcher.
 - **Parytet FPS niezmierzony.** Silnik jest ten sam, ale deklaracja wymaga
   benchmarku A/B/C na komputerze Jakuba wg `BENCHMARK.md`.
 - Nie testowano na prawdziwym Windows ani prawdziwej instancji Horizona;
@@ -138,14 +158,16 @@ Nie wyciągamy tokenów ani danych logowania; nie używamy wewnętrznego
 
 ## Testy i weryfikacja
 
-- Go: `go test ./...` — **19 testów** (rdzeń modów + launcher: ustawienia,
+- Go: `go test ./...` — **24 testy** (rdzeń modów + launcher: ustawienia,
   argumenty CLI, parsowanie kont/wersji, cykl życia instancji, paczki,
   backup/restore, weryfikacja instalatora i błędów sieci, logi, mock CLI
   dla GRAJ/aktualizacji/serwerów, autotest). `go vet` dla Windows zgłasza
   3 ostrzeżenia `unsafe.Pointer` przy rzutowaniu `lparam` Win32 (typowe
   dla obsługi komunikatów; bez wpływu na działanie).
-- Python: `python3 -m unittest discover -s tests` — **50 testów OK**.
-- Wine 9: `--selftest` — **26/26 kroków OK** (18 launchera + 8 modów),
+- Python: `python3 -m unittest discover -s tests` — **53 testy OK**.
+- Autotest (test Go `TestLauncherSelfTest`, ten sam kod co `--selftest`):
+  kroki launchera + modów + wbudowanego zoomu OK; Wine niedostępny
+  w bieżącym środowisku budowy 1.2.0,
   raport w `dist/horizon-launcher-plus-selftest.txt`; GUI 1.1.0 uruchomione
   pod Wine/Xvfb i zweryfikowane wizualnie na ekranie Start oraz wybranych
   sekcjach (poprawiono przycinanie etykiet, centrowanie przycisków

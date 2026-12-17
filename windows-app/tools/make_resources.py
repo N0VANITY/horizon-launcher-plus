@@ -2,6 +2,9 @@
 # dla horizon-launcher-plus.exe. Uruchamiać z katalogu windows-app:
 #   python3 tools/make_resources.py
 import io, os, struct
+_version_file=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..','VERSION')
+VERSION=open(_version_file,encoding='utf-8').read().strip() if os.path.exists(_version_file) else '1.2.0'
+FILE_VERSION=VERSION+'.0'
 from PIL import Image, ImageDraw
 
 def draw_icon(size):
@@ -64,10 +67,10 @@ def vs_block(key,children,value=b'',vtype=1,vallen=0):
 
 strings=[('CompanyName','Horizon Launcher Plus (projekt nieoficjalny)'),
 ('FileDescription','Horizon Launcher Plus — polski launcher Horizona'),
-('FileVersion','1.1.0.0'),('InternalName','horizon-launcher-plus'),
+('FileVersion',FILE_VERSION),('InternalName','horizon-launcher-plus'),
 ('LegalCopyright','Projekt nieoficjalny; niepowiazany z Mojang/Microsoft/Horizon'),
 ('OriginalFilename','horizon-launcher-plus.exe'),
-('ProductName','Horizon Launcher Plus'),('ProductVersion','1.1.0.0')]
+('ProductName','Horizon Launcher Plus'),('ProductVersion',FILE_VERSION)]
 # build manually with alignment relative to start (assume aligned)
 def align(b):
     return b+b'\x00'*((-len(b))%4)

@@ -475,6 +475,7 @@ const (
 	idBackupRestore   = 4505
 	idGameRefresh     = 4506
 	idLODCombo        = 4507
+	idGameZoomInstall = 4508
 
 	idSrvList       = 4601
 	idSrvAdd        = 4602
@@ -594,6 +595,7 @@ type launcherApp struct {
 	worldCombo, datapacksList                         uintptr
 
 	gamePresetCombo, gamePresetDesc, gameCurrent uintptr
+	zoomStatus                                   uintptr
 	renderEdit, lodCombo, backupsList            uintptr
 
 	srvList, srvNameEdit, srvAddrEdit   uintptr

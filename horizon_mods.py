@@ -81,7 +81,7 @@ PERF_MOD_IDS = {
     "bad-optimizations", "moreculling", "fast-ip-ping", "debugify",
     "language-reload", "fastquit", "force-close-loading-screen",
 }
-# Zoom w Javie: zastępuje go oficjalny mod Zoom Horizona / Navi's Camera.
+# Zoom w Javie: zastępuje go wbudowany zoom Horizon Launcher Plus (C + kółko, bez limitu).
 ZOOM_MOD_IDS = {"zoomify", "ok-zoomer", "okzoomer", "just-zoom", "wi-zoom"}
 # Biblioteki/API: same nie działają i nie są potrzebne; zależne od nich mody
 # z kodem wymagają portu.
@@ -545,8 +545,8 @@ def analyze_jar(path: Path, limits: Limits = DEFAULT_LIMITS) -> JarReport:
     if known == "zoom":
         rep.verdict = "niepotrzebny"
         rep.reasons.append(
-            "Zoom w Javie zastępuje oficjalny mod Zoom Horizona (do 10×) "
-            "albo Navi's Camera (do 50×).")
+            "Zoom w Javie zastępuje wbudowany zoom Horizon Launcher Plus "
+            "(przytrzymaj C i kręć kółkiem, bez limitu 10×/50×).")
         return rep
     if known == "library":
         rep.verdict = "niepotrzebny"
@@ -1024,30 +1024,113 @@ def list_installed(instance: Path) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Wbudowany zoom (od 1.2.0): własny mod osadzony w launcherze
+# ---------------------------------------------------------------------------
+
+BUILTIN_ZOOM_MOD_ID = "horizon_plus_zoom"
+BUILTIN_ZOOM_VERSION = "1.2.0"
+BUILTIN_ZOOM_KEY = "C"
+BUILTIN_ZOOM_START = 4.0
+BUILTIN_ZOOM_MIN = 1.25
+BUILTIN_ZOOM_MAX_SAFETY = 1_000_000.0
+BUILTIN_ZOOM_SCROLL_STEP = 1.25
+_ZOOMMOD_DIR = Path(__file__).resolve().parent / "windows-app" / "zoommod"
+
+
+def zoom_factor_after_scroll(current: float, steps: float) -> float:
+    """Ta sama logika co w zoommod/src/lib.rs: scroll mnoży bez limitu
+    produktowego, tylko bezpiecznik numeryczny 1 000 000x."""
+    import math
+    if not (math.isfinite(current) and math.isfinite(steps)):
+        return BUILTIN_ZOOM_START
+    return min(BUILTIN_ZOOM_MAX_SAFETY,
+               max(BUILTIN_ZOOM_MIN, current * BUILTIN_ZOOM_SCROLL_STEP ** steps))
+
+
+def builtin_zoom_package() -> bytes:
+    """Pakuje osadzone źródło moda zoomu do deterministycznego .hmod."""
+    buf = io.BytesIO()
+    files = sorted(p for p in _ZOOMMOD_DIR.rglob("*") if p.is_file())
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in files:
+            info = zipfile.ZipInfo(path.relative_to(_ZOOMMOD_DIR).as_posix(),
+                                   date_time=(2026, 12, 17, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, path.read_bytes())
+    return buf.getvalue()
+
+
+def _is_our_zoom_package(data: bytes) -> bool:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            text = zf.read("horizon-mod.toml").decode("utf-8", "replace")
+    except (zipfile.BadZipFile, KeyError):
+        return False
+    return f'id = "{BUILTIN_ZOOM_MOD_ID}"' in text and "Horizon Plus Zoom" in text
+
+
+def builtin_zoom_status(instance: Path) -> dict:
+    dest = instance / "horizon-native-mods" / f"{BUILTIN_ZOOM_MOD_ID}.hmod"
+    pkg = builtin_zoom_package()
+    installed = dest.is_file()
+    up_to_date = installed and dest.read_bytes() == pkg
+    foreign = installed and not up_to_date and not _is_our_zoom_package(dest.read_bytes())
+    enabled = False
+    txt = instance / "horizon-mods.txt"
+    if txt.is_file():
+        for line in txt.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"\s*mod\.([a-z0-9_]+):(true|false)\s*$", line)
+            if m and m.group(1) == BUILTIN_ZOOM_MOD_ID:
+                enabled = m.group(2) == "true"
+    return {"installed": installed, "enabled": enabled, "up_to_date": up_to_date,
+            "foreign": foreign, "path": str(dest)}
+
+
+def install_builtin_zoom(instance: Path) -> dict:
+    """Instaluje/aktualizuje wbudowany zoom i włącza go. Idempotentne;
+    cudzych plików nie nadpisuje."""
+    st = builtin_zoom_status(instance)
+    if st["foreign"]:
+        raise ModToolError(
+            f"W instancji jest inny plik {st['path']}, który nie jest zoomem "
+            "z tego launchera. Nie nadpisuję cudzych modów.")
+    dest = Path(st["path"])
+    if not st["up_to_date"]:
+        backup_config_files(instance, ["horizon-mods.txt",
+                                       f"horizon-native-mods/{BUILTIN_ZOOM_MOD_ID}.hmod"])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".hmod.tmp")
+        tmp.write_bytes(builtin_zoom_package())
+        tmp.replace(dest)
+    set_mod_enabled(instance, BUILTIN_ZOOM_MOD_ID, True)
+    return builtin_zoom_status(instance)
+
+
+# ---------------------------------------------------------------------------
 # Presety: daleki widok (LOD) + zoom
 # ---------------------------------------------------------------------------
 
 # Wartości zgodne z dokumentacją Horizona: LOD 64/128/256/512/1024 chunków,
-# renderDistance w options.txt. Zoom oficjalny max 10x, Navi's Camera 50x;
-# 100x to cel dla własnego moda WASM w kolejnym etapie (preset zapisuje cel,
-# ale uczciwie oznacza, co dziś jest osiągalne).
+# renderDistance w options.txt. Zoom jest wbudowany w launcher (od 1.2.0):
+# przytrzymaj C i kręć kółkiem — bez limitu produktowego 10x/50x, tylko
+# bezpiecznik numeryczny 1 000 000x w modzie zoomu.
 PRESETS: dict[str, dict] = {
     "wydajnosc": {
-        "opis": "Maksymalne FPS: skromny render distance, LOD 64, zoom do 10x.",
-        "render_distance": 8, "lod_distance": 64, "zoom_max_x": 10,
+        "opis": "Maksymalne FPS: skromny render distance, LOD 64, wbudowany zoom bez limitu (C + kółko).",
+        "render_distance": 8, "lod_distance": 64, "zoom_max_x": 1000000,
     },
     "zbalansowany": {
-        "opis": "Polecany start: render 12 + LOD 256 (przykład z dokumentacji Horizona), zoom do 50x.",
-        "render_distance": 12, "lod_distance": 256, "zoom_max_x": 50,
+        "opis": "Polecany start: render 12 + LOD 256 (przykład z dokumentacji Horizona), wbudowany zoom bez limitu (C + kółko).",
+        "render_distance": 12, "lod_distance": 256, "zoom_max_x": 1000000,
     },
     "daleki-widok": {
-        "opis": "Daleko widać: render 16 + LOD 512, zoom do 50x. Wymaga mocniejszego GPU.",
-        "render_distance": 16, "lod_distance": 512, "zoom_max_x": 50,
+        "opis": "Daleko widać: render 16 + LOD 512, wbudowany zoom bez limitu (C + kółko). Wymaga mocniejszego GPU.",
+        "render_distance": 16, "lod_distance": 512, "zoom_max_x": 1000000,
     },
     "maksymalny": {
-        "opis": "LOD 1024 chunków i cel zoomu 100x (100x wymaga własnego moda WASM — etap 2). "
+        "opis": "LOD 1024 chunków i wbudowany zoom bez limitu (C + kółko). "
                 "Na zintegrowanym GPU Horizon sam ograniczy daleki teren.",
-        "render_distance": 16, "lod_distance": 1024, "zoom_max_x": 100,
+        "render_distance": 16, "lod_distance": 1024, "zoom_max_x": 1000000,
     },
 }
 
@@ -1087,10 +1170,10 @@ def apply_preset(instance: Path, preset_name: str) -> dict:
         "render_distance_chunki": preset["render_distance"],
         "lod_distance_chunki": preset["lod_distance"],
         "zoom_cel_x": preset["zoom_max_x"],
-        "zoom_uwaga": ("Oficjalny mod Zoom Horizona: do 10x. Navi's Camera: do 50x. "
-                       "100x wymaga własnego moda WASM (plan etapu 2). "
-                       "Zoom powiększa tylko to, co gra już rysuje — daleki teren "
-                       "daje LOD, nie zoom."),
+        "zoom_uwaga": ("Wbudowany zoom Horizon Launcher Plus: przytrzymaj C i kręć "
+                       "kółkiem myszy. Bez limitu produktowego 10x/50x "
+                       "(bezpiecznik numeryczny 1 000 000x). Zoom powiększa tylko "
+                       "to, co gra już rysuje — daleki teren daje LOD, nie zoom."),
         "opis": preset["opis"],
         "kopia_zapasowa": str(backup) if backup is not None else None,
     }

@@ -28,7 +28,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.1.0"
+const launcherVersion = "1.2.0"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
@@ -45,6 +45,7 @@ type LauncherSettings struct {
 	LastPlayed           string   `json:"last_played"`
 	LastInstancePlayed   string   `json:"last_instance_played"`
 	LocalServers         []Server `json:"local_servers,omitempty"`
+	ZoomTrustGranted     bool     `json:"zoom_trust_granted,omitempty"`
 }
 
 type Server struct {
@@ -344,6 +345,13 @@ func horizonCLIArgs(command string, params map[string]string) []string {
 		if params["instance"] != "" {
 			args = append(args, "--instance", params["instance"])
 		}
+		return args
+	case "native-build":
+		args := []string{"native-build"}
+		if params["instance"] != "" {
+			args = append(args, "--instance", params["instance"])
+		}
+		args = append(args, "--trust-native-code")
 		return args
 	case "settings-show":
 		return []string{"settings"}
@@ -1482,6 +1490,25 @@ func runLauncherSelfTest() (string, error) {
 		return strings.Join(lines, "\n"), err
 	}
 	_ = step("instalacja moda z konwersją i cache", nil)
+
+	// Wbudowany zoom: instalacja, włączenie, idempotencja, logika scrolla.
+	zst, zerr := installBuiltinZoom(instPath)
+	if zerr != nil || !zst.Installed || !zst.Enabled || !zst.UpToDate {
+		err = fmt.Errorf("wbudowany zoom: %+v %v", zst, zerr)
+		_ = step("instalacja wbudowanego zoomu", err)
+		return strings.Join(lines, "\n"), err
+	}
+	_ = step("instalacja i włączenie wbudowanego zoomu (C + kółko, bez limitu)", nil)
+	z := builtinZoomStart
+	for i := 0; i < 60; i++ {
+		z = zoomFactorAfterScroll(z, 1)
+	}
+	if z <= 10000 {
+		err = fmt.Errorf("zoom po 60 krokach: %v", z)
+		_ = step("zoom bez limitu produktowego", err)
+		return strings.Join(lines, "\n"), err
+	}
+	_ = step("zoom bez limitu produktowego (60 kroków > 10000x)", nil)
 
 	lines = append(lines, "AUTOTEST LAUNCHERA ZAKOŃCZONY POWODZENIEM")
 	return strings.Join(lines, "\n"), nil

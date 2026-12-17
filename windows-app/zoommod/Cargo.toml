@@ -1,0 +1,14 @@
+[package]
+name = "horizon-plus-zoom"
+version = "1.2.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Built-in practically unlimited zoom for Horizon Launcher Plus (hold C, scroll)."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The pinned SDK, fetched into .horizon/sdk/ by the Horizon launcher/tool.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }

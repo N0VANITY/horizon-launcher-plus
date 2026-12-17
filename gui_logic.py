@@ -446,8 +446,8 @@ def preset_choices() -> list[dict]:
             "opis_pelny": (
                 f"{PRESET_LABELS[key]}: render distance "
                 f"{preset['render_distance']} chunków, daleki teren (LOD) "
-                f"{preset['lod_distance']} chunków, zoom do "
-                f"{preset['zoom_max_x']}×. {preset['opis']}"),
+                f"{preset['lod_distance']} chunków, wbudowany zoom bez "
+                f"limitu (przytrzymaj C i kręć kółkiem). {preset['opis']}"),
         })
     return choices
 
@@ -469,6 +469,6 @@ def apply_preset_gui(instance: Path, preset_key: str) -> InstallOutcome:
         "zainstalowano",
         f"Zastosowano preset „{PRESET_LABELS.get(preset_key, preset_key)}”: "
         f"render {record['render_distance_chunki']} chunków, LOD "
-        f"{record['lod_distance_chunki']} chunków, zoom do "
-        f"{record['zoom_cel_x']}×. Uruchom grę ponownie, aby zobaczyć efekt.",
+        f"{record['lod_distance_chunki']} chunków, wbudowany zoom bez "
+        f"limitu (C + kółko). Uruchom grę ponownie, aby zobaczyć efekt.",
         details)

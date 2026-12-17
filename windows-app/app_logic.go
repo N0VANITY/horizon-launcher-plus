@@ -437,8 +437,8 @@ func applyPresetGUI(instance, presetKey string) InstallOutcome {
 		details += "\nPoprzednie ustawienia: kopia w " + backup
 	}
 	return InstallOutcome{"zainstalowano",
-		fmt.Sprintf("Zastosowano preset „%s”: render %d chunków, LOD %d chunków, zoom do %d×. Uruchom grę ponownie, aby zobaczyć efekt.",
-			preset.Label, preset.RenderDistance, preset.LodDistance, preset.ZoomMaxX),
+		fmt.Sprintf("Zastosowano preset „%s”: render %d chunków, LOD %d chunków, wbudowany zoom bez limitu (C + kółko). Uruchom grę ponownie, aby zobaczyć efekt.",
+			preset.Label, preset.RenderDistance, preset.LodDistance),
 		details}
 }
 

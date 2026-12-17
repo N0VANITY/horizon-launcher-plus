@@ -120,6 +120,7 @@ func buildStartSection(a *launcherApp) {
 	a.homePresetCombo = a.combo(s, contentX, 498, 460, idHomePresetCombo)
 	a.button(s, "Zastosuj preset", contentX+480, 496, 200, 36, idHomeApplyPreset)
 
+	a.label(s, "Wbudowany zoom: w grze przytrzymaj C i kręć kółkiem myszy (bez limitu).", contentX, 532, 700, 20, false)
 	a.label(s, "Dołącz do znajomych kodem zaproszenia:", contentX, 548, 460, 22, true)
 	a.joinCodeEdit = a.edit(s, contentX, 572, 460, 34, false, false)
 	a.button(s, "Dołącz kodem", contentX+480, 570, 200, 38, idJoinCode)
@@ -251,10 +252,11 @@ func buildGameSettingsSection(a *launcherApp) {
 	fillCombo(a.lodCombo, []string{"0", "64", "128", "256", "512", "1024"}, 3)
 	a.button(s, "Zastosuj własne", contentX+800, 230, 140, 36, idGameApplyCustom)
 
-	a.label(s, "Zoom: oficjalny mod Zoom Horizona do 10×, Navi's Camera do 50×. "+
-		"100× wymaga własnego moda WASM. Zoom powiększa tylko rysowany teren — daleki widok daje LOD (do 1024 chunków). "+
+	a.zoomStatus = a.label(s, "Wbudowany zoom: przytrzymaj C i kręć kółkiem myszy — bez limitu 10×/50×. "+
+		"Instaluje się sam przy uruchomieniu gry. Zoom powiększa tylko rysowany teren — daleki widok daje LOD (do 1024 chunków). "+
 		"Na serwerach obowiązują zasady serwera.",
-		contentX, 286, contentW, 52, false)
+		contentX, 286, 700, 52, false)
+	a.button(s, "Zainstaluj / włącz zoom", contentX+720, 286, 220, 44, idGameZoomInstall)
 
 	a.label(s, "Kopie zapasowe konfiguracji aktywnej instancji:", contentX, 356, 520, 22, true)
 	a.backupsList = a.list(s, contentX, 382, 520, 220, idBackupsList)
@@ -465,6 +467,10 @@ func (a *launcherApp) updateHomeStatus() {
 	}
 	if inst, ok := a.selectedInstance(); ok {
 		fmt.Fprintf(&b, "[OK] Instancja: %s\n  %s\n", inst.Name, inst.Path)
+		if a.zoomStatus != 0 {
+			setText(a.zoomStatus, builtinZoomStatus(inst.Path).Describe())
+		}
+		b.WriteString("  Zoom: wbudowany, przytrzymaj C i kręć kółkiem (bez limitu)\n")
 		render, lod, _ := readGameSettings(inst.Path)
 		fmt.Fprintf(&b, "  Widok: render %d chunków, LOD %d chunków, modów: %d\n",
 			render, lod, len(listInstalled(inst.Path)))
@@ -624,6 +630,9 @@ func (a *launcherApp) refreshGameSettings() {
 	if !ok {
 		setText(a.gameCurrent, "Brak aktywnej instancji.")
 		return
+	}
+	if a.zoomStatus != 0 {
+		setText(a.zoomStatus, builtinZoomStatus(inst.Path).Describe())
 	}
 	render, lod, _ := readGameSettings(inst.Path)
 	setText(a.gameCurrent, fmt.Sprintf(
