@@ -404,10 +404,14 @@ class HmodFormatRulesTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_backslash_i_duplikat_odrzucone(self):
-        jar = make_zip(self.dir / "bs.jar", {
-            "fabric.mod.json": fabric_meta(mod_id="bs"),
-            "assets\\bs\\lang\\pl_pl.json": "{}",
-        })
+        jar = self.dir / "bs.jar"
+        with zipfile.ZipFile(jar, "w") as zf:
+            zf.writestr("fabric.mod.json", fabric_meta(mod_id="bs"))
+            # ZipInfo normalizuje backslashe na Windows, więc ustawiamy
+            # surową nazwę wpisu dopiero po utworzeniu obiektu.
+            entry = zipfile.ZipInfo("assets/bs/lang/pl_pl.json")
+            entry.filename = "assets\\bs\\lang\\pl_pl.json"
+            zf.writestr(entry, "{}")
         self.assertEqual(hm.analyze_jar(jar).verdict, "odrzucony")
         dup = self.dir / "dup.jar"
         with zipfile.ZipFile(dup, "w") as zf:
