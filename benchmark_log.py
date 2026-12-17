@@ -270,6 +270,11 @@ def entry_from_form(form: dict[str, str]) -> BenchmarkEntry:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(
         prog="benchmark_log",
         description="Zapis wyników benchmarku FPS (BENCHMARK.md).")
