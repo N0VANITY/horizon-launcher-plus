@@ -1,7 +1,7 @@
 # Generuje ikonę .ico oraz resource_windows_amd64.syso (ikona + VERSIONINFO)
 # dla horizon-launcher-plus.exe. Uruchamiać z katalogu windows-app:
 #   python3 tools/make_resources.py
-import io, struct
+import io, os, struct
 from PIL import Image, ImageDraw
 
 def draw_icon(size):
@@ -31,6 +31,7 @@ off=6+16*len(sizes)
 for sz,data in zip(sizes,pngs):
     ico+=struct.pack('<BBBBHHII',sz%256,sz%256,0,0,1,32,len(data),off); off+=len(data)
 for data in pngs: ico+=data
+os.makedirs('assets', exist_ok=True)
 open('assets/horizon-launcher-plus.ico','wb').write(ico)
 
 # group icon data
