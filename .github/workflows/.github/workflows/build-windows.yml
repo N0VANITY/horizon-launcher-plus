@@ -1,0 +1,76 @@
+name: Build and publish Horizon Launcher Plus
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v4
+
+      - name: Zainstaluj Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+          cache: false
+
+      - name: Zainstaluj Pythona
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Zainstaluj Pillow
+        run: python -m pip install --upgrade pip Pillow
+
+      - name: Testy Pythona
+        run: python -m unittest discover -s tests -v
+
+      - name: Testy Go
+        working-directory: windows-app
+        run: go test ./...
+
+      - name: Wygeneruj ikonę i informacje o wersji
+        working-directory: windows-app
+        run: python tools/make_resources.py
+
+      - name: Zbuduj horizon-launcher-plus.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Push-Location windows-app
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o ../dist/horizon-launcher-plus.exe .
+          Pop-Location
+          $hash = (Get-FileHash dist/horizon-launcher-plus.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  horizon-launcher-plus.exe" | Set-Content -Encoding ascii dist/horizon-launcher-plus.exe.sha256
+
+      - name: Opublikuj Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.1.0" }
+          $notes = @"
+          Horizon Launcher Plus 1.1.0 dla Windows x64.
+
+          Pobierz horizon-launcher-plus.exe i uruchom go. Program jest niepodpisany, więc Windows SmartScreen może pokazać ostrzeżenie: Więcej informacji -> Uruchom mimo to.
+
+          Do gry wymagane jest własne konto Microsoft z Minecraft: Java Edition. Logowanie i silnik gry obsługuje oficjalny Horizon.
+          "@
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --clobber
+          } else {
+            gh release create $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --title "Horizon Launcher Plus 1.1.0" --notes $notes
+          }
