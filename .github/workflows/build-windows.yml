@@ -3,6 +3,10 @@ name: Build and publish Horizon Launcher Plus
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+    paths:
+      - VERSION
     tags:
       - "v*"
 
@@ -31,6 +35,21 @@ jobs:
       - name: Zainstaluj Pillow
         run: python -m pip install --upgrade pip Pillow
 
+      - name: Sprawdź zgodność wersji
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Nieprawidłowa wersja w pliku VERSION: $version" }
+          $code = Get-Content windows-app/launcher_logic.go -Raw
+          if ($code -notmatch [regex]::Escape("launcherVersion = `"$version`"")) {
+            throw "VERSION ($version) nie zgadza się z launcherVersion w kodzie"
+          }
+          $readme = Get-Content README.md -Raw
+          if ($readme -notmatch [regex]::Escape("Horizon Launcher Plus $version")) {
+            throw "VERSION ($version) nie zgadza się z README"
+          }
+          "Wersja zgodna wszędzie: $version"
+
       - name: Testy Pythona
         run: python -m unittest discover -s tests -v
 
@@ -54,15 +73,28 @@ jobs:
           Pop-Location
           $hash = (Get-FileHash dist/horizon-launcher-plus.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  horizon-launcher-plus.exe" | Set-Content -Encoding ascii dist/horizon-launcher-plus.exe.sha256
+          $selftest = Start-Process dist/horizon-launcher-plus.exe -ArgumentList "--selftest", "dist/horizon-launcher-plus-selftest.txt" -Wait -PassThru
+          if ($selftest.ExitCode -ne 0) {
+            Get-Content dist/horizon-launcher-plus-selftest.txt
+            throw "Autotest horizon-launcher-plus.exe nie przeszedł"
+          }
+          Get-Content dist/horizon-launcher-plus-selftest.txt | Select-Object -Last 3
 
       - name: Opublikuj Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.2.2" }
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Nieprawidłowa wersja w pliku VERSION: $version" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v$version" }
+          if ($tag -ne "v$version") { throw "Tag $tag nie zgadza się z VERSION $version" }
           $notes = @"
-          Horizon Launcher Plus 1.2.2 dla Windows x64.
+          Horizon Launcher Plus $version dla Windows x64.
+
+          Najnowsza wersja Horizon Launcher Plus. Szczegóły zmian znajdują się w README i historii commitów repozytorium.
+
+          Wbudowany, praktycznie nielimitowany zoom: w grze przytrzymaj klawisz C i kręć kółkiem myszy — bez limitu 10x/50x. Zoom instaluje się sam dla wybranej instancji przy uruchomieniu gry (pierwszy raz oficjalny launcher Horizona kompiluje jego kod natywny po Twojej zgodzie w launcherze).
 
           Pobierz horizon-launcher-plus.exe i uruchom go. Program jest niepodpisany, więc Windows SmartScreen może pokazać ostrzeżenie: Więcej informacji -> Uruchom mimo to.
 
@@ -71,6 +103,7 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --clobber
+            gh release edit $tag --title "Horizon Launcher Plus $version" --notes $notes
           } else {
-            gh release create $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --title "Horizon Launcher Plus 1.2.2" --notes $notes
+            gh release create $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --title "Horizon Launcher Plus $version" --notes $notes
           }
