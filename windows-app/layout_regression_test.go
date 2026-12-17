@@ -88,7 +88,9 @@ func TestZOrderVisibilityAndSidebarRegression(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(raw)
+		// Windows checkout może mieć CRLF; test źródłowy nie może
+		// zależeć od końcówek linii.
+		return normalizeSourceLineEndings(string(raw))
 	}
 	windows := read("launcher_windows.go")
 	ui := read("launcher_ui.go")
@@ -150,5 +152,25 @@ func TestZOrderVisibilityAndSidebarRegression(t *testing.T) {
 	}
 	if launcherVersion != "1.4.3" {
 		t.Fatalf("launcherVersion = %s, chcę 1.4.3", launcherVersion)
+	}
+}
+
+// normalizeSourceLineEndings ujednolica CRLF/CR z checkoutu Windows do LF,
+// żeby wyszukiwanie fragmentów źródła działało tak samo lokalnie i w CI.
+func normalizeSourceLineEndings(src string) string {
+	src = strings.ReplaceAll(src, "\r\n", "\n")
+	return strings.ReplaceAll(src, "\r", "\n")
+}
+
+func TestNormalizeSourceLineEndingsCRLF(t *testing.T) {
+	crlf := "func (a *launcherApp) switchSection(section int) {\r\n\tchanged := true\r\n\tif changed {\r\n\t}\r\n\tif a.layoutW > 0 {\r\n\t}\r\n\ta.applyVisibility()\r\n}"
+	normalized := normalizeSourceLineEndings(crlf)
+	if strings.Contains(normalized, "\r") {
+		t.Fatalf("normalizacja zostawiła CR: %q", normalized)
+	}
+	changedEnd := strings.Index(normalized, "\n\t}\n\tif a.layoutW")
+	applyIdx := strings.Index(normalized, "a.applyVisibility()")
+	if changedEnd < 0 || applyIdx < changedEnd {
+		t.Fatalf("CRLF nadal psuje wykrywanie applyVisibility: changedEnd=%d applyIdx=%d", changedEnd, applyIdx)
 	}
 }
