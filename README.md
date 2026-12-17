@@ -1,9 +1,9 @@
-# Horizon Launcher Plus 1.2.1 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.2.2 — pełny polski launcher Horizona
 
 ## Pobieranie
 
 Gotowy plik Windows **`horizon-launcher-plus.exe`** pobierzesz z zakładki
-**Releases** tego repozytorium (najnowsza wersja: **v1.2.1**). Uwaga:
+**Releases** tego repozytorium (najnowsza wersja: **v1.2.2**). Uwaga:
 kod w repozytorium i pobieralny Release to dwie różne rzeczy — plik do
 pobrania pojawia się w Releases dopiero po zbudowaniu go przez workflow
 GitHub Actions. Program jest niepodpisany, więc SmartScreen
@@ -11,10 +11,15 @@ może pokazać ostrzeżenie: „Więcej informacji → Uruchom mimo to". To gł�
 wersje, mody i paczki, ustawienia widoku, serwery, logi i ustawienia
 launchera w jednym nowoczesnym, ciemnym polskim interfejsie.
 
-Wersja 1.2.1 naprawia błąd GRAJ „No instance Horizon (główna)” (launcher
-używa teraz prawdziwej nazwy instancji z oficjalnego Horizona), usuwa
-zawieszanie interfejsu przy odświeżaniu (praca w tle, cache, łączenie
-powtórnych odświeżeń) i upraszcza ekran Start. Wbudowany, praktycznie
+Wersja 1.2.2 naprawia odrzucanie wbudowanego zoomu przez aktualny
+Horizon (komunikat „doesn't say what it uses”): paczka zoomu zawiera
+teraz `uses.json` wygenerowane oficjalnym narzędziem modów Horizona
+i jest przypięta do aktualnego buildu gry, a stara wadliwa paczka
+z wersji 1.2.1 jest automatycznie zastępowana nową (z kopią zapasową).
+Gdyby Horizon mimo to pominął zoom, launcher zapyta, czy grać bez
+niego, zamiast blokować grę. Wersja 1.2.1 naprawiła błąd GRAJ
+„No instance Horizon (główna)”, zawieszanie interfejsu przy
+odświeżaniu i uprościła ekran Start. Wbudowany, praktycznie
 nielimitowany zoom z wersji 1.2.0 zostaje: w grze
 przytrzymaj klawisz **C** i kręć kółkiem myszy — bez limitu 10×/50×
 (jedyny bezpiecznik to 1 000 000× przeciw przepełnieniu liczb). Zoom jest
@@ -68,8 +73,8 @@ w oficjalnym GUI Horizona — tabela parytetu w `STATUS.md`.
 cd windows-app && python3 tools/make_resources.py
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
   -ldflags="-s -w -H windowsgui" -o ../dist/horizon-launcher-plus.exe .
-go test ./...                              # 34 testy Go
-python3 -m unittest discover -s ../tests   # 53 testy Pythona (rdzeń)
+go test ./...                              # 37 testów Go
+python3 -m unittest discover -s ../tests   # 55 testów Pythona (rdzeń)
 ```
 
 

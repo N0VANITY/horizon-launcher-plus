@@ -290,15 +290,35 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 	if buildZoom {
 		build := runHorizonCLI(req.cli, 20*time.Minute,
 			horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
+		if build.Err != nil && isNoInstanceError(build.Output) {
+			a.playFailed("Gra nie wystartowała",
+				missingInstanceMessage(inst.CLIArgName(), cliInstances))
+			return
+		}
+		if isZoomLeftOut(build.Output) {
+			// Horizon pominął zoom (np. paczka nie pasuje do buildu).
+			// Nie blokujemy całej gry bez wyboru i nie pokazujemy
+			// potrójnego angielskiego logu.
+			a.postToUI(func(string, error) {
+				if confirmBox(a.hwnd, "Wbudowany zoom",
+					zoomBuildFailureMessage(build.Output)+
+						"\n\nUruchomić grę mimo to, bez wbudowanego zoomu?") {
+					req.useZoom = false
+					go a.playWithoutZoom(req, inst, cliInstances)
+				} else {
+					a.gameRunning = false
+					a.updateBusyUI()
+					setText(a.gameStatus, "Status gry: nie uruchomiono.")
+					a.setStatus("Nie uruchomiono gry — wbudowany zoom został pominięty przez Horizona.")
+					if a.settings.WhilePlaying == "minimize" {
+						proc(user32, "ShowWindow").Call(a.hwnd, 9) // SW_RESTORE
+					}
+				}
+			})
+			return
+		}
 		if build.Err != nil {
-			if isNoInstanceError(build.Output) {
-				a.playFailed("Gra nie wystartowała",
-					missingInstanceMessage(inst.CLIArgName(), cliInstances))
-				return
-			}
-			a.playFailed("Wbudowany zoom",
-				"Oficjalny launcher nie zbudował wbudowanego zoomu, więc gry nie uruchomiono.\n\n"+
-					strings.TrimSpace(build.Output))
+			a.playFailed("Wbudowany zoom", zoomBuildFailureMessage(build.Output))
 			return
 		}
 	}
@@ -342,6 +362,33 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 		setText(a.gameStatus, "Status gry: uruchomiona przez oficjalny Horizon.")
 		a.setStatus("Gra uruchomiona. Miłej gry! Zoom: przytrzymaj C i kręć kółkiem myszy.")
 	})
+}
+
+// playWithoutZoom wyłącza pominięty zoom (z kopią zapasową ustawień),
+// przebudowuje pozostałe mody oficjalnym CLI i dopiero wtedy gra.
+func (a *launcherApp) playWithoutZoom(req playRequest, inst InstanceCandidate,
+	cliInstances []CLIInstance) {
+	if inst.Path != "" {
+		if err := setModEnabled(inst.Path, builtinZoomModID, false); err != nil {
+			a.playFailed("Wbudowany zoom",
+				"Nie udało się wyłączyć pominiętego zoomu: "+err.Error())
+			return
+		}
+	}
+	build := runHorizonCLI(req.cli, 20*time.Minute,
+		horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
+	if build.Err != nil {
+		if isNoInstanceError(build.Output) {
+			a.playFailed("Gra nie wystartowała",
+				missingInstanceMessage(inst.CLIArgName(), cliInstances))
+			return
+		}
+		a.playFailed("Gra nie wystartowała",
+			"Oficjalny launcher nie zbudował modów instancji.\n\n"+
+				zoomBuildFailureMessage(build.Output))
+		return
+	}
+	a.launchGame(req, inst, false, cliInstances)
 }
 
 func (a *launcherApp) signIn() {
@@ -1157,15 +1204,20 @@ func (a *launcherApp) gameSettingsAction(id int) {
 			}
 			build := runHorizonCLI(cli, 20*time.Minute,
 				horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
-			if build.Err != nil {
-				return build.Output, build.Err
+			if build.Err != nil || isZoomLeftOut(build.Output) {
+				err := build.Err
+				if err == nil {
+					err = fmt.Errorf("zoom pominięty przez Horizona")
+				}
+				return zoomBuildFailureMessage(build.Output), err
 			}
 			return "Wbudowany zoom gotowy. W grze przytrzymaj C i kręć kółkiem myszy — bez limitu.", nil
 		}, func(msg string, err error) {
 			a.refreshGameSettings()
 			if err != nil {
 				a.setStatus("Budowa wbudowanego zoomu nie powiodła się.")
-				messageBox(a.hwnd, "Oficjalny launcher nie zbudował wbudowanego zoomu.\n\n"+msg,
+				messageBox(a.hwnd, msg+"\n\nGra uruchomi się normalnie przyciskiem GRAJ — "+
+					"jeśli Horizon znów pominie zoom, zapytam, czy grać bez niego.",
 					"Wbudowany zoom", mbOK|mbIconError)
 				return
 			}

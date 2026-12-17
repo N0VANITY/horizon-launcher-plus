@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.2.1 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.2.2 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -7,7 +7,8 @@ po uruchomieniu workflow budowania (czyta wersję z pliku `VERSION`).
 Wersja 1.2.0 nigdy nie została opublikowana jako Release (workflow w repo
 był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
 poniżej — nie publikujemy jej jako finalnej; poprawnym wydaniem jest
-**v1.2.1**.
+**v1.2.2** (v1.2.1 opublikowano, ale Horizon odrzucał jej zoom —
+patrz „Naprawa 1.2.2”).
 
 ## Korekta zakresu i wynik
 
@@ -17,10 +18,10 @@ Zbudowano więc nowy program będący głównym punktem wejścia do gry, w któr
 mody są jedną z dziewięciu sekcji:
 
 - **`dist/horizon-launcher-plus.exe`** — PE32+ executable (GUI) x86-64,
-  6494720 bajtów (6,2 MiB), Go 1.22, Win32 bez CGO,
+  8318976 bajtów (7,9 MiB), Go 1.22, Win32 bez CGO,
   nowoczesny ciemny polski interfejs z nawigacją boczną, ikoną
-  i VERSIONINFO 1.2.1.
-- SHA-256 lokalnej budowy: `784cb9f7c425678e13553ca47a4c87566208b2f2916b5484d5182332ac5866a9`
+  i VERSIONINFO 1.2.2.
+- SHA-256 lokalnej budowy: `5899977d17da7aa6fb7235b2b2bcfddc130d782054692204f903161b8733fd70`
   (też w `dist/horizon-launcher-plus.exe.sha256`). Budowa w GitHub Actions
   może mieć inną sumę; wiążąca jest suma dołączona do Release.
 - Plik jest **niepodpisany** — SmartScreen: „Więcej informacji → Uruchom
@@ -28,6 +29,32 @@ mody są jedną z dziewięciu sekcji:
 - Autotest: `horizon-launcher-plus.exe --selftest` zapisuje
   `horizon-launcher-plus-selftest.txt` obok programu.
 - Zrzut GUI (Wine/Xvfb): `dist/horizon-launcher-plus-gui.png`.
+
+## Naprawa 1.2.2 po teście na Windows Jakuba
+
+Realny test 1.2.1: błąd instancji zniknął, ale oficjalny Horizon
+pominął wbudowany zoom („horizon_plus_zoom was left out of this build:
+... made by an older tool and doesn't say what it uses...") i gra nie
+wystartowała. Przyczyna: paczka zoomu nie zawierała `uses.json`
+(tabeli elementów API, których mod używa), a jej pin buildu
+(`f3464f7...`, bez opublikowanego SDK) nie odpowiadał buildowi
+instancji. Bez `uses.json` paczka działa tylko na przypiętym buildzie.
+Naprawa:
+
+- zoom przepięty na aktualny build Nightly
+  `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (gra 26.3, SDK
+  opublikowane), `uses.json` wygenerowane oficjalnym
+  `cargo-horizon-mod` i dołączone do paczki `.hmod` obok
+  `horizon-mod.toml`; dzięki temu Horizon sprawdza dopasowanie
+  („fits”) także na innych buildach zamiast odrzucać paczkę,
+- stara wadliwa paczka 1.2.1 u użytkownika jest rozpoznawana jako
+  nasza i automatycznie zastępowana nową, z kopią zapasową; cudzych
+  plików o tej samej nazwie launcher nadal nie nadpisuje,
+- gdyby Horizon mimo to pominął zoom, launcher pokazuje krótki polski
+  komunikat (bez potrójnego angielskiego logu) i pyta, czy grać bez
+  zoomu; po zgodzie wyłącza zoom, przebudowuje mody i gra,
+- testy regresji na komunikat „doesn't say what it uses”, format
+  `uses.json`/manifestu i migrację starej paczki.
 
 ## Naprawa 1.2.1 po teście na Windows Jakuba
 
@@ -53,7 +80,7 @@ przekazywana do oficjalnego CLI jako nazwa instancji. Naprawa:
 - ekran Start: jedna karta statusu bez ścieżek (ścieżki w Instalacji/
   Instancjach), krótkie polskie komunikaty.
 
-## Wbudowany zoom (od 1.2.0, wersja moda 1.2.1)
+## Wbudowany zoom (od 1.2.0, wersja moda 1.2.2)
 
 Własny mod zoomu (`windows-app/zoommod/`, id `horizon_plus_zoom`) jest
 osadzony w `.exe` przez `go:embed`. Launcher pakuje go do `.hmod`,
@@ -182,26 +209,33 @@ Nie wyciągamy tokenów ani danych logowania; nie używamy wewnętrznego
   zgody i pobrania SDK/toolchaina przez oficjalny launcher.
 - **Parytet FPS niezmierzony.** Silnik jest ten sam, ale deklaracja wymaga
   benchmarku A/B/C na komputerze Jakuba wg `BENCHMARK.md`.
-- Wersji 1.2.1 nie testowano jeszcze na Windows Jakuba po naprawie;
-  CLI parsujemy defensywnie (JSON tam, gdzie dostępne, inaczej tekst).
-  Krytyczny test: GRAJ na jego instancji + zoom C + kółko w grze.
+- Wersja 1.2.1 była testowana na Windows Jakuba (błąd zoomu opisany
+  wyżej); naprawa 1.2.2 wymaga ponownego testu: GRAJ na jego
+  instancji, akceptacja paczki zoomu przez jego build Horizona,
+  zoom C + kółko w grze oraz płynność GUI.
 - Gra wymaga własnego konta Microsoft z Minecraft: Java Edition. Projekt
   nieoficjalny, niepowiązany z Mojang/Microsoft/Horizon.
 
 ## Testy i weryfikacja
 
-- Go: `go test ./...` — **34 testy** (rdzeń modów + launcher: ustawienia,
+- Go: `go test ./...` — **37 testów** (rdzeń modów + launcher: ustawienia,
   argumenty CLI, parsowanie kont/wersji, cykl życia instancji, paczki,
   backup/restore, weryfikacja instalatora i błędów sieci, logi, mock CLI
   dla GRAJ/aktualizacji/serwerów, autotest oraz regresja 1.2.1: błąd
   „Horizon (główna)”, parsery `instance list`, mapowanie instancji,
-  migracja ustawień, cache/debounce odświeżeń, status bez ścieżek).
+  migracja ustawień, cache/debounce odświeżeń, status bez ścieżek oraz
+  regresja 1.2.2: `uses.json` zgodny z pinem, migracja starej paczki
+  zoomu, krótki polski komunikat pominięcia zoomu).
   `go vet` dla Windows zgłasza ostrzeżenia `unsafe.Pointer` przy
   rzutowaniu `lparam` Win32 (typowe dla obsługi komunikatów).
-- Python: `python3 -m unittest discover -s tests` — **53 testy OK**.
+- Python: `python3 -m unittest discover -s tests` — **55 testów OK**.
+- Zoom: oficjalne `cargo-horizon-mod check --uses` (native + wasm32)
+  i `build` OK dla pinu `7ec3f5b...`; `fits` paczki z launchera:
+  `7ec3f5b made for`, starszy build `f1bb66f fits`; natywna biblioteka
+  moda zbudowana lokalnie przeciwko SDK tego buildu.
 - Autotest (test Go `TestLauncherSelfTest`, ten sam kod co `--selftest`):
   kroki launchera + modów + wbudowanego zoomu + regresji instancji OK;
-  Wine niedostępny w bieżącym środowisku budowy 1.2.1 (brak nowego
+  Wine niedostępny w bieżącym środowisku budowy 1.2.2 (brak nowego
   zrzutu GUI; workflow CI uruchamia `--selftest` zbudowanego .exe),
   raport w `dist/horizon-launcher-plus-selftest.txt`; GUI 1.1.0 uruchomione
   pod Wine/Xvfb i zweryfikowane wizualnie na ekranie Start oraz wybranych

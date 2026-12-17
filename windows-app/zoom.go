@@ -31,12 +31,17 @@ import (
 	"time"
 )
 
-//go:embed zoommod/horizon-mod.toml zoommod/Cargo.toml zoommod/src/lib.rs zoommod/assets/horizon_plus_zoom/lang/en_us.json zoommod/assets/horizon_plus_zoom/lang/pl_pl.json
+// Paczka zawiera też uses.json wygenerowane oficjalnym narzędziem
+// cargo-horizon-mod dla przypiętego buildu Horizona: bez niego aktualny
+// Horizon uznaje paczkę za zrobioną starszym narzędziem („doesn't say
+// what it uses") i pomija zoom na każdym buildzie poza przypiętym.
+//
+//go:embed zoommod/horizon-mod.toml zoommod/uses.json zoommod/Cargo.toml zoommod/Cargo.lock zoommod/LICENSE zoommod/src/lib.rs zoommod/assets/horizon_plus_zoom/lang/en_us.json zoommod/assets/horizon_plus_zoom/lang/pl_pl.json
 var builtinZoomFS embed.FS
 
 const (
 	builtinZoomModID      = "horizon_plus_zoom"
-	builtinZoomVersion    = "1.2.1"
+	builtinZoomVersion    = "1.2.2"
 	builtinZoomKeyLabel   = "C"
 	builtinZoomStart      = 4.0
 	builtinZoomMin        = 1.25
@@ -211,4 +216,60 @@ func installBuiltinZoom(instance string) (BuiltinZoomStatus, error) {
 		return builtinZoomStatus(instance), err
 	}
 	return builtinZoomStatus(instance), nil
+}
+
+// isZoomLeftOut rozpoznaje komunikat oficjalnego Horizona, że wbudowany
+// zoom został pominięty w tym buildzie gry (np. paczka bez uses.json:
+// „doesn't say what it uses"). Taki błąd nie powinien blokować całej gry
+// bez jasnej opcji — użytkownik może świadomie grać bez zoomu.
+func isZoomLeftOut(output string) bool {
+	low := strings.ToLower(output)
+	if !strings.Contains(low, builtinZoomModID) {
+		return false
+	}
+	for _, marker := range []string{
+		"left out of this build",
+		"doesn't say what it uses",
+		"does not say what it uses",
+		"made by an older tool",
+		"works on another horizon version only",
+		"works on another version only",
+		"will be built without " + builtinZoomModID,
+	} {
+		if strings.Contains(low, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// zoomBuildFailureMessage zamienia surowy log native-build na krótki
+// polski komunikat. Oficjalny Horizon powtarza ten sam angielski błąd
+// kilka razy — nie pokazujemy go w całości.
+func zoomBuildFailureMessage(output string) string {
+	if isZoomLeftOut(output) {
+		return "Oficjalny Horizon pominął wbudowany zoom w tej wersji gry " +
+			"(paczka zoomu nie pasuje do tego buildu Horizona)."
+	}
+	seen := map[string]bool{}
+	var lines []string
+	for _, line := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		lines = append(lines, line)
+	}
+	if len(lines) > 6 {
+		lines = lines[len(lines)-6:]
+	}
+	detail := strings.Join(lines, "\n")
+	if len(detail) > 700 {
+		detail = detail[len(detail)-700:]
+	}
+	if detail == "" {
+		return "Oficjalny launcher nie zbudował wbudowanego zoomu."
+	}
+	return "Oficjalny launcher nie zbudował wbudowanego zoomu.\n\nSzczegóły (skrót):\n" + detail
 }

@@ -227,11 +227,11 @@ func TestHomeStatusIsShortAndPathFree(t *testing.T) {
 	}
 }
 
-func TestVersionIs121(t *testing.T) {
-	if launcherVersion != "1.2.1" {
+func TestVersionIs122(t *testing.T) {
+	if launcherVersion != "1.2.2" {
 		t.Fatalf("launcherVersion = %s", launcherVersion)
 	}
-	if builtinZoomVersion != "1.2.1" {
+	if builtinZoomVersion != "1.2.2" {
 		t.Fatalf("builtinZoomVersion = %s", builtinZoomVersion)
 	}
 }

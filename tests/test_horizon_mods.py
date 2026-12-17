@@ -509,3 +509,43 @@ class BuiltinZoomTest(unittest.TestCase):
             with self.assertRaises(hm.ModToolError):
                 hm.install_builtin_zoom(inst)
             self.assertEqual(dest.read_bytes(), b"cudzy mod")
+
+
+class BuiltinZoomUsesRegressionTest(unittest.TestCase):
+    """Regresja 1.2.2: brak uses.json = Horizon pomija zoom
+    („doesn't say what it uses”)."""
+
+    def test_pakiet_ma_uses_json_zgodny_z_pinem(self):
+        pkg = hm.builtin_zoom_package()
+        with zipfile.ZipFile(__import__("io").BytesIO(pkg)) as zf:
+            names = zf.namelist()
+            manifest = zf.read("horizon-mod.toml").decode()
+            uses = zf.read("uses.json").decode()
+        self.assertIn("uses.json", names)
+        pin = next(line.split('"')[1] for line in manifest.splitlines()
+                   if line.strip().startswith("horizon = "))
+        self.assertEqual(len(pin), 40)
+        self.assertIn(pin, uses)
+        self.assertIn('"schema"', uses)
+        self.assertIn('"entries"', uses)
+        self.assertIn(f'version = "{hm.BUILTIN_ZOOM_VERSION}"', manifest)
+
+    def test_migracja_starej_paczki_bez_uses(self):
+        with tempfile.TemporaryDirectory() as td:
+            inst = Path(td)
+            dest = inst / "horizon-native-mods" / "horizon_plus_zoom.hmod"
+            dest.parent.mkdir(parents=True)
+            buf = __import__("io").BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("horizon-mod.toml",
+                            'id = "horizon_plus_zoom"\n'
+                            'name = "Horizon Plus Zoom (wbudowany)"\n'
+                            'version = "1.2.1"\n')
+            dest.write_bytes(buf.getvalue())
+            st = hm.install_builtin_zoom(inst)
+            self.assertTrue(st["up_to_date"] and st["enabled"])
+            self.assertNotEqual(dest.read_bytes(), buf.getvalue())
+            backups = [p for p in inst.rglob("horizon_plus_zoom.hmod")
+                       if p != dest]
+            self.assertTrue(any(p.read_bytes() == buf.getvalue()
+                                for p in backups))

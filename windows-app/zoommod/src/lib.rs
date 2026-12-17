@@ -113,7 +113,7 @@ impl Hooks for PlusZoom {
     }
 
     /// Przy przytrzymanym C kółko zoomuje zamiast zmieniać hotbar.
-    fn mouse_scrolling(&self, host: &dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
+    fn mouse_scrolling(&self, host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
         self.follow_key(host);
         if self.state().wheel(event.scroll[1] as f32) {
             Flow::Cancel

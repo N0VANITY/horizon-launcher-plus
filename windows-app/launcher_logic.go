@@ -28,7 +28,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.2.1"
+const launcherVersion = "1.2.2"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
