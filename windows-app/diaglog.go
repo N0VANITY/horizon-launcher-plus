@@ -55,6 +55,7 @@ type diagLogger struct {
 	queue   chan diagEntry
 	done    chan struct{}
 	wg      sync.WaitGroup
+	sendMu  sync.RWMutex // producenci vs zamykanie kolejki w close()
 	dropped atomic.Int64
 	closed  atomic.Bool
 
@@ -235,6 +236,48 @@ func (l *diagLogger) writer() {
 		size = 0
 		open()
 	}
+	// writeEntry jest jedyną ścieżką zapisu — także przy opróżnianiu
+	// kolejki w close(). Wcześniej drain przy zamykaniu pisał bez rotacji,
+	// więc na wolniejszym Windowsie cały backlog kolejki (128 wpisów)
+	// lądował w jednym pliku ponad limit, co wykrył test w GitHub Actions.
+	writeEntry := func(e diagEntry) {
+		if e.line != "" {
+			if w == nil {
+				open()
+			}
+			line := e.line
+			// Zwykły wpis rotujemy w całości przed zapisem, żeby nie
+			// ciąć linii; wpis dłuższy niż cały limit dzielimy na kawałki
+			// mieszczące się w kolejnych plikach.
+			if w != nil && l.maxBytes > 0 && size > 0 &&
+				size+int64(len(line)) > l.maxBytes &&
+				int64(len(line)) <= l.maxBytes {
+				rotate()
+			}
+			for w != nil && len(line) > 0 {
+				if l.maxBytes > 0 && size >= l.maxBytes {
+					rotate()
+					continue
+				}
+				chunk := line
+				if l.maxBytes > 0 {
+					if remaining := l.maxBytes - size; int64(len(chunk)) > remaining {
+						chunk = chunk[:remaining]
+					}
+				}
+				n, _ := w.WriteString(chunk)
+				size += int64(n)
+				if n == 0 {
+					break
+				}
+				line = line[n:]
+			}
+		}
+		if e.ack != nil {
+			flush(e.syncFile)
+			close(e.ack)
+		}
+	}
 	for {
 		select {
 		case e, ok := <-l.queue:
@@ -245,35 +288,15 @@ func (l *diagLogger) writer() {
 				}
 				return
 			}
-			if w == nil {
-				open()
-			}
-			if w != nil {
-				if l.maxBytes > 0 && size > 0 && size+int64(len(e.line)) > l.maxBytes {
-					rotate()
-				}
-				if w != nil {
-					n, _ := w.WriteString(e.line)
-					size += int64(n)
-				}
-			}
-			if e.ack != nil {
-				flush(e.syncFile)
-				close(e.ack)
-			}
+			writeEntry(e)
 		case <-ticker.C:
 			flush(false)
 		case <-l.done:
-			// Opróżnij kolejkę i zamknij.
+			// Opróżnij kolejkę (z rotacją!) i zamknij.
 			for {
 				select {
 				case e := <-l.queue:
-					if w != nil {
-						_, _ = w.WriteString(e.line)
-					}
-					if e.ack != nil {
-						close(e.ack)
-					}
+					writeEntry(e)
 				default:
 					flush(true)
 					if file != nil {
@@ -292,7 +315,18 @@ func (l *diagLogger) writer() {
 // porzucany i liczony; flush/close nadal domykają plik przy raporcie
 // i zamykaniu.
 func (l *diagLogger) log(level, op, msg string) {
-	if l == nil || l.closed.Load() {
+	l.logInternal(level, op, msg, false)
+}
+
+// logInternal z force=true służy wyłącznie ostatniemu wpisowi w close(),
+// gdy logger jest już oznaczony jako zamykany.
+func (l *diagLogger) logInternal(level, op, msg string, force bool) {
+	if l == nil {
+		return
+	}
+	l.sendMu.RLock()
+	defer l.sendMu.RUnlock()
+	if l.closed.Load() && !force {
 		return
 	}
 	if op != "" {
@@ -317,17 +351,28 @@ func (l *diagLogger) log(level, op, msg string) {
 }
 
 func (l *diagLogger) flush() {
-	if l == nil || l.closed.Load() {
+	l.flushInternal(false)
+}
+
+func (l *diagLogger) flushInternal(force bool) {
+	if l == nil {
 		return
 	}
 	ack := make(chan struct{})
+	l.sendMu.RLock()
+	if l.closed.Load() && !force {
+		l.sendMu.RUnlock()
+		return
+	}
 	select {
 	case l.queue <- diagEntry{ack: ack}:
+		l.sendMu.RUnlock()
 		select {
 		case <-ack:
 		case <-time.After(300 * time.Millisecond):
 		}
 	default:
+		l.sendMu.RUnlock()
 	}
 }
 
@@ -337,18 +382,22 @@ func (l *diagLogger) close(clean bool) {
 	if l == nil || !l.closed.CompareAndSwap(false, true) {
 		return
 	}
-	// Ostatni wpis zapisujemy jeszcze przed zamknięciem kolejki.
-	l.closed.Store(false)
+	// Ostatni wpis zapisujemy jeszcze przed zamknięciem kolejki. Logger
+	// zostaje oznaczony jako zamknięty, więc równolegli producenci nie
+	// dorzucą wpisów po rozpoczęciu opróżniania kolejki przez writera.
 	if clean {
-		l.log("INFO", "zamkniecie", fmt.Sprintf(
+		l.logInternal("INFO", "zamkniecie", fmt.Sprintf(
 			"=== czyste zamknięcie launchera (sesja %s, porzucone wpisy logu: %d) ===",
-			time.Since(l.startedAt).Round(time.Millisecond), l.dropped.Load()))
+			time.Since(l.startedAt).Round(time.Millisecond), l.dropped.Load()), true)
 	} else {
-		l.log("CRITICAL", "zamkniecie", "=== sesja zakończona nieprawidłowo (marker zostaje) ===")
+		l.logInternal("CRITICAL", "zamkniecie", "=== sesja zakończona nieprawidłowo (marker zostaje) ===", true)
 	}
-	l.flush()
-	l.closed.Store(true)
+	l.flushInternal(true)
+	// Poczekaj na producentów, którzy zdążyli wejść do log() przed
+	// zamknięciem, i dopiero wtedy sygnalizuj writerowi drain + koniec.
+	l.sendMu.Lock()
 	close(l.done)
+	l.sendMu.Unlock()
 	l.wg.Wait()
 	if clean {
 		_ = os.Remove(l.markerPath)

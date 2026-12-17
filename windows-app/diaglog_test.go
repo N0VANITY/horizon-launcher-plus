@@ -26,7 +26,7 @@ func TestDiagLogRotationAndLimit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("brak pliku %s: %v", name, err)
 		}
-		if info.Size() > 8192 {
+		if info.Size() > 4096 {
 			t.Fatalf("plik %s za duży: %d", name, info.Size())
 		}
 	}
@@ -36,6 +36,45 @@ func TestDiagLogRotationAndLimit(t *testing.T) {
 	// Czyste zamknięcie usuwa marker.
 	if _, err := os.Stat(filepath.Join(dir, "logs", diagMarkerFileName)); !os.IsNotExist(err) {
 		t.Fatal("marker powinien zniknąć po czystym zamknięciu")
+	}
+}
+
+// Regresja z GitHub Actions (Windows): writer nie nadążał za producentem,
+// kolejka była pełna przy close(), a drain przy zamykaniu pisał cały backlog
+// bez rotacji — launcher.log urósł do 11610 bajtów przy limicie 4096.
+// Tu odtwarzamy backlog deterministycznie: kolejka wypełniona przed startem
+// writera i done zamknięte od razu.
+func TestDiagLogCloseDrainRotatesBacklog(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "logs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := &diagLogger{
+		dir: dir, path: filepath.Join(dir, diagLogFileName),
+		maxBytes: 4096, keep: 3,
+		queue: make(chan diagEntry, 512), done: make(chan struct{}),
+		startedAt: time.Now(),
+	}
+	line := "2026-12-17 13:28:06.000 [INFO] [test] wpis numer " +
+		strings.Repeat("x", 40) + "\n"
+	for i := 0; i < 300; i++ {
+		l.queue <- diagEntry{line: line}
+	}
+	close(l.done)
+	l.wg.Add(1)
+	go l.writer()
+	l.wg.Wait()
+	for _, name := range []string{"launcher.log", "launcher.log.1", "launcher.log.2"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("brak pliku %s: %v", name, err)
+		}
+		if info.Size() > 4096 {
+			t.Fatalf("plik %s za duży po drainie backlogu: %d", name, info.Size())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "launcher.log.3")); !os.IsNotExist(err) {
+		t.Fatal("rotacja powinna trzymać maks. 3 pliki")
 	}
 }
 
