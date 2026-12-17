@@ -317,11 +317,11 @@ class HmodInstallTest(unittest.TestCase):
         rep = hm.install_hmod(self.instance, hmod)
         self.assertEqual(rep.kind, "content")
         self.assertTrue((self.instance / "horizon-mods" / "greeter.hmod").is_file())
-        mods_txt = (self.instance / "horizon-mods.txt").read_text()
+        mods_txt = (self.instance / "horizon-mods.txt").read_text(encoding="utf-8")
         self.assertIn("mod.greeter:true", mods_txt)
         hm.set_mod_enabled(self.instance, "greeter", False)
         self.assertIn("mod.greeter:false",
-                      (self.instance / "horizon-mods.txt").read_text())
+                      (self.instance / "horizon-mods.txt").read_text(encoding="utf-8"))
         listed = hm.list_installed(self.instance)
         self.assertEqual(len(listed), 1)
         self.assertFalse(listed[0]["wlaczony"])
@@ -341,7 +341,7 @@ class HmodInstallTest(unittest.TestCase):
         (self.instance / "horizon-mods.txt").write_text(
             "# komentarz\nmod.inny:true\n", encoding="utf-8")
         hm.set_mod_enabled(self.instance, "greeter", True)
-        text = (self.instance / "horizon-mods.txt").read_text()
+        text = (self.instance / "horizon-mods.txt").read_text(encoding="utf-8")
         self.assertIn("# komentarz", text)
         self.assertIn("mod.inny:true", text)
         self.assertIn("mod.greeter:true", text)
@@ -358,8 +358,8 @@ class PresetTest(unittest.TestCase):
             record = hm.apply_preset(inst, "zbalansowany")
             self.assertEqual(record["lod_distance_chunki"], 256)
             self.assertEqual(record["zoom_cel_x"], 50)
-            graphics = (inst / "horizon-graphics.txt").read_text()
-            options = (inst / "options.txt").read_text()
+            graphics = (inst / "horizon-graphics.txt").read_text(encoding="utf-8")
+            options = (inst / "options.txt").read_text(encoding="utf-8")
             self.assertIn("lodDistance:256", graphics)
             self.assertIn("gpuCulling:auto", graphics)   # zachowane
             self.assertIn("renderDistance:12", options)
@@ -382,13 +382,13 @@ class CliTest(unittest.TestCase):
             script = Path(hm.__file__)
             out = subprocess.run(
                 [sys.executable, str(script), "analizuj", str(jar)],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertIn("DZIAŁA", out.stdout)
             out = subprocess.run(
                 [sys.executable, str(script), "konwertuj", str(jar),
                  "--out", str(d / "out")],
-                capture_output=True, text=True)
+                capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertTrue((d / "out" / "testmod.hmod").is_file())
 
