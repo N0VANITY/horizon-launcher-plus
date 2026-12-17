@@ -47,6 +47,15 @@ po ustawieniu timera heartbeat.
   i w raporcie diagnostycznym; surowy log zostaje poniżej.
 - Wygląd 1.4.1, profil, personalizacja, zoom bez limitu, mody/konwersja,
   LOD, legalne logowanie i optymalizacje bez zmian; linia wersji 1.4.x.
+- Testy: Go 64/64 z `-race` (fixture logu Jakuba, klasyfikator,
+  watchdog start/modal, marker czystego zamknięcia, kolejność
+  LockOSThread), Python 55/55, kompilacja testów pod Windows OK,
+  `go vet` tylko wcześniejsze ostrzeżenia unsafe.Pointer. Wine
+  niedostępny — GUI nie uruchomiono lokalnie; decyduje test Jakuba:
+  start, 10 s oczekiwania, ruch myszy, zamknięcie X i drugi start
+  bez komunikatu poprzedniej awarii.
+- Lokalny `.exe` 1.4.2: 6703104 bajty, PE32+ GUI x86-64, niepodpisany,
+  SHA-256 `2b4e11c15fcfccb3992ff5fb890dc7e5d7ff14587509795e8f536648224eac66`.
 
 ## Zoom bez limitu 1.4.1
 
