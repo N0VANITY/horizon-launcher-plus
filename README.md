@@ -1,30 +1,39 @@
-# Horizon Launcher Plus 1.3.1 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.4.0 — pełny polski launcher Horizona
 
 ## Pobieranie
 
-Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.3.1**
+Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.0**
 jest przekazywany bezpośrednio jako plik do pobrania, a po zmianie
 pliku `VERSION` automatyczny workflow GitHub Actions buduje go
-i publikuje w zakładce **Releases** jako **v1.3.1**.
+i publikuje w zakładce **Releases** jako **v1.4.0**.
 Program jest niepodpisany, więc SmartScreen może pokazać ostrzeżenie:
 „Więcej informacji → Uruchom mimo to". To główny punkt wejścia do gry:
 start, instalacja, instancje, wersje, mody i paczki, ustawienia widoku,
-serwery, logi i ustawienia launchera w jednym ultralekkim polskim
-interfejsie.
+serwery, logi i ustawienia launchera w jednym polskim interfejsie.
 
-Wersja 1.3.1 porządkuje ekran Start w trzy czytelne grupy
-(status gotowości; wybór gry i konto; widok i gra ze znajomymi),
-wyrównuje kolumny i przyciski oraz dodaje personalizację wyglądu
-w sekcji **Ustawienia launchera**: motyw Jasny / Ciemny /
-Zielony (Minecraft) / Fioletowy, kolor akcentu, rozmiar czcionki
-(Mała / Normalna / Duża), przejrzystość okna 100–80% i reset do
-domyślnych. Zmiany działają od razu po wyborze i zapisują się
-w `settings.json`. Domyślnie jest zielony motyw, normalna czcionka
-i 100% przejrzystości. Nadal nie ma gradientów, cieni, animacji,
-obrazów tła ani hover — GUI używa standardowych kontrolek Win32
-i płaskich kolorów, żeby nie mrugać na słabym laptopie.
-Przejrzystość poniżej 100% jest opcjonalna i może obciążać słaby
-komputer.
+Wersja 1.4.0 odwzorowuje referencyjny wygląd podany przez Jakuba:
+ciemne granatowe okno z fioletową mgławicą i gwiazdkami, nagłówek
+**HORIZON LAUNCHER**, profil użytkownika (nazwa wybranego konta
+Microsoft i okrągły awatar z inicjałem) w prawym górnym rogu, sidebar
+z ikonami, zaokrąglone karty statusu i wyboru gry, ciemne pola
+Instancja / Build / Konto oraz ogromny fioletowy przycisk **GRAJ**
+z podpisem „Uruchom grę". Pozostałe sekcje mają ten sam styl.
+Dodatkowe funkcje Startu (preset, kod zaproszenia, akcje konta) są
+w karcie poniżej głównej kompozycji.
+
+Personalizacja w sekcji **Ustawienia launchera** zostaje: motyw
+Horizon (ciemny fiolet, domyślny) / Jasny / Ciemny / Zielony
+(Minecraft) / Fioletowy, kolor akcentu, rozmiar czcionki i
+przejrzystość okna 100–80%. Reset wraca do wyglądu z referencji.
+Domyślny zielony motyw z 1.3.1 migruje jednorazowo do ciemnego
+fioletu; świadomie inny motyw jest zachowany. Tło z mgławicą jest
+generowane raz do cache bitmapy, karty i przyciski rysują się tylko
+przy własnym odmalowaniu — bez animacji, timera hover i repaintu przy
+ruchu myszy, żeby nie mrugać na słabym laptopie.
+
+Wersja 1.3.1 porządkowała ekran Start i dodała personalizację, ale
+wygląd uznano za zbyt surowy; 1.4.0 zastępuje go stylem z referencji
+przy zachowaniu funkcji i optymalizacji.
 
 Wersja 1.3.0 to pełna przebudowa pod najsłabsze komputery po teście
 1.2.3, w którym okno miało status „brak odpowiedzi”, a cały launcher

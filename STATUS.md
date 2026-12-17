@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.3.1 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.4.0 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -8,11 +8,11 @@ z pliku `VERSION` i startuje po jego zmianie na gałęzi `main`.
 Wersja 1.2.0 nigdy nie została opublikowana jako Release (workflow w repo
 był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
 poniżej — nie publikujemy jej jako finalnej. Release **v1.3.0** jest
-opublikowany; wersja **1.3.1** porządkuje ekran Start i dodaje
-personalizację wyglądu przy zachowaniu ultralekkiego GUI z 1.3.0.
-Gotowy `.exe` 1.3.1 jest przekazywany Jakubowi bezpośrednio w czacie,
-a zmiana `VERSION` na `1.3.1` ma uruchomić workflow publikujący
-Release v1.3.1.
+opublikowany, podobnie **v1.3.1**; wersja **1.4.0** odwzorowuje
+referencyjny ciemny granatowo-fioletowy wygląd podany przez Jakuba.
+Gotowy `.exe` 1.4.0 jest przekazywany Jakubowi bezpośrednio w czacie,
+a zmiana `VERSION` na `1.4.0` ma uruchomić workflow publikujący
+Release v1.4.0.
 
 ## Korekta zakresu i wynik
 
@@ -22,18 +22,58 @@ Zbudowano więc nowy program będący głównym punktem wejścia do gry, w któr
 mody są jedną z dziewięciu sekcji:
 
 - **`dist/horizon-launcher-plus.exe`** — PE32+ executable (GUI) x86-64,
-  6612480 bajtów (6,3 MiB), Go 1.22, Win32 bez CGO,
-  ultralekki polski interfejs ze standardowymi kontrolkami
-  Win32, nawigacją boczną, ikoną i VERSIONINFO 1.3.1.
-- SHA-256 lokalnej budowy: `fa325bb1feccc6452cecd46c9e82600e81695de5a7e238391746d7f9ee348dd4`
+  6665728 bajtów (6,4 MiB), Go 1.22, Win32 bez CGO,
+  polski interfejs Win32 w ciemnym granatowo-fioletowym stylu
+  z referencji, nawigacją boczną z ikonami, profilem w prawym
+  górnym rogu, ikoną i VERSIONINFO 1.4.0.
+- SHA-256 lokalnej budowy: `58737e75e0411d903c1b984751472f1087e55d122bf86d350ce39fe220dd058c`
   (też w `dist/horizon-launcher-plus.exe.sha256`). Budowa w GitHub Actions
   może mieć inną sumę; wiążąca jest suma dołączona do Release.
 - Plik jest **niepodpisany** — SmartScreen: „Więcej informacji → Uruchom
   mimo to".
 - Autotest: `horizon-launcher-plus.exe --selftest` zapisuje
   `horizon-launcher-plus-selftest.txt` obok programu.
-- Zrzut GUI 1.3.1: brak (Wine niedostępny w środowisku budowy);
+- Zrzut GUI 1.4.0: brak (Wine niedostępny w środowisku budowy);
   wygląd, personalizacja i brak mrugania wymagają testu na Windows Jakuba.
+
+## Wygląd z referencji 1.4.0
+
+Jakub przysłał obraz ciemnego granatowo-fioletowego launchera i
+zażądał odwzorowania 1:1, z profilem w prawym górnym rogu w miejscu
+napisu Sobel i awatara. Wersja 1.4.0:
+
+- Nagłówek HORIZON LAUNCHER / Launcher Plus 1.4.0, po prawej nazwa
+  wybranego konta Microsoft (albo Profil/Niezalogowany) i okrągły
+  awatar z inicjałem generowany lokalnie; klik profilu prowadzi do
+  ustawień albo logowania. Żadne prywatne zdjęcie nie jest osadzone.
+- Sidebar z liniowymi ikonami rysowanymi lokalnie, aktywną sekcją
+  z fioletowym paskiem i podświetleniem.
+- Start: tytuł, badge LOD 1024, karta „1. Status gotowości”, karta
+  „2. Wybór gry i konto” z trzema ciemnymi polami, ogromny fioletowy
+  GRAJ z ▶ i podpisem „Uruchom grę”, Zaloguj konto Microsoft
+  i Odśwież status po prawej. Preset, kod zaproszenia, akcje konta,
+  zoom hint i status gry są w karcie 3 poniżej.
+- Pozostałe 8 sekcji: ta sama karta treści, ciemne zaokrąglone pola,
+  listy i przyciski owner-draw, nagłówek, sidebar i profil.
+- Wydajność: mgławica/gwiazdki generowane raz do cache bitmapy dla
+  rozmiaru/motywu, WS_CLIPCHILDREN/CLIPSIBLINGS, leniwe sekcje, cache
+  statusu i etapowe odświeżanie zachowane; brak timera hover,
+  GetCursorPos/WindowFromPoint, animacji i pełnego RedrawWindow.
+- Personalizacja zachowana; domyślny/reset to Horizon (ciemny
+  fiolet). Domyślny zielony z 1.3.1 migruje jednorazowo
+  (appearance_version=2), inny świadomy motyw zostaje.
+- Funkcje zachowane: legalne logowanie przez oficjalny Horizon,
+  prawdziwe instancje, GRAJ, zoom C + kółko z uses.json (paczka
+  nadal 1.3.0), mody/konwersja, presety LOD, serwery, logi/raport.
+  Bez non-premium.
+- Testy: Go 57/57 z `-race` (w tym migracja wyglądu, profil,
+  palety i regresja wydajności), Python 55/55, autotest launchera
+  i modów w testach Go, kompilacja testów pod Windows OK.
+  `go vet` dla Windows: wcześniejsze ostrzeżenia unsafe.Pointer
+  przy DPI/min-max oraz standardowa konwersja LPARAM WM_DRAWITEM.
+- Wygląd i brak mrugania na laptopie Jakuba nadal wymagają jego
+  testu; Wine był niedostępny przy budowie, przygotowano statyczny
+  podgląd `dist/horizon-launcher-plus-1.4.0-podglad.png`.
 
 ## Porządek i personalizacja 1.3.1
 

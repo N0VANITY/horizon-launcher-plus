@@ -125,3 +125,50 @@ func TestPersonalizationPalettesAreReadable(t *testing.T) {
 		}
 	}
 }
+
+func TestAppearanceMigration140(t *testing.T) {
+	// Domyślny zielony z 1.3.1 -> ciemny fiolet Horizon.
+	old := LauncherSettings{Theme: "zielony", Accent: "zielony",
+		FontSize: "normalna", WindowOpacity: 100, SelectedAccount: "Jakub"}
+	normalizePersonalization(&old)
+	if old.Theme != "horizon" || old.Accent != "fioletowy" ||
+		old.AppearanceVersion != appearanceVersion || old.SelectedAccount != "Jakub" {
+		t.Fatalf("migracja domyślnego zielonego: %+v", old)
+	}
+	// Świadomie inny motyw zostaje.
+	other := LauncherSettings{Theme: "jasny", Accent: "niebieski",
+		FontSize: "duza", WindowOpacity: 90}
+	normalizePersonalization(&other)
+	if other.Theme != "jasny" || other.Accent != "niebieski" ||
+		other.FontSize != "duza" || other.WindowOpacity != 90 {
+		t.Fatalf("migracja zmieniła świadomy wybór: %+v", other)
+	}
+	// Po migracji użytkownik może wrócić do zielonego i wybór zostaje.
+	old.Theme, old.Accent = "zielony", "zielony"
+	normalizePersonalization(&old)
+	if old.Theme != "zielony" || old.Accent != "zielony" {
+		t.Fatalf("zielony po migracji nie został: %+v", old)
+	}
+	if palette := paletteForSettings(defaultLauncherSettings()); !palette.Dark {
+		t.Fatal("domyślna paleta 1.4.0 ma być ciemna")
+	}
+}
+
+func TestProfileDisplayName(t *testing.T) {
+	accounts := []AccountInfo{{Name: "Inny"}, {Name: "Jakub", Selected: true}}
+	if got := profileDisplayName(accounts, "", "", true); got != "Jakub" {
+		t.Fatalf("profil wybrany = %q", got)
+	}
+	if got := profileDisplayName(nil, "", "CacheKonto", true); got != "CacheKonto" {
+		t.Fatalf("profil z cache = %q", got)
+	}
+	if got := profileDisplayName(nil, "", "", true); got != "Niezalogowany" {
+		t.Fatalf("profil bez konta = %q", got)
+	}
+	if got := profileDisplayName(nil, "", "", false); got != "Profil" {
+		t.Fatalf("profil nieznany = %q", got)
+	}
+	if got := profileInitial("jakub"); got != "J" {
+		t.Fatalf("inicjał = %q", got)
+	}
+}

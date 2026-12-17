@@ -227,12 +227,12 @@ func TestHomeStatusIsShortAndPathFree(t *testing.T) {
 	}
 }
 
-func TestVersionIs131(t *testing.T) {
-	if launcherVersion != "1.3.1" {
+func TestVersionIs140(t *testing.T) {
+	if launcherVersion != "1.4.0" {
 		t.Fatalf("launcherVersion = %s", launcherVersion)
 	}
 	// Paczka zoomu celowo zostaje w wersji 1.3.0: jej uses.json i pin
-	// buildu są sprawdzone, a 1.3.1 zmienia tylko GUI i personalizację.
+	// buildu są sprawdzone, a 1.4.0 zmienia tylko GUI i personalizację.
 	if builtinZoomVersion != "1.3.0" {
 		t.Fatalf("builtinZoomVersion = %s", builtinZoomVersion)
 	}

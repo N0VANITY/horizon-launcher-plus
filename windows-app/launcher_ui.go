@@ -28,35 +28,58 @@ func buildLauncherWindow(hwnd uintptr) {
 		statusCacheFromSettings(a.settings)
 	a.startupCheck = a.settings.CheckUpdatesOnStart
 
-	logo := createWindowEx(0, "STATIC", "HORIZON", wsChild|wsVisible|ssLeft,
-		20, 18, 168, 28, hwnd, 0)
+	// Nagłówek jak na referencji: tytuł po lewej, profil użytkownika
+	// zawsze w prawym górnym rogu (nazwa konta + okrągły awatar).
+	nextCtlKind = ctlKindLabel
+	logo := createWindowEx(0, "STATIC", "HORIZON LAUNCHER", wsChild|wsVisible|ssOwnerDraw,
+		28, 26, 560, 40, hwnd, 0)
 	setFont(logo, fontLogo)
-	a.trackAlways(logo, 20, 18, 168, 28)
-	a.setColorRole(logo, colorRoleAccent)
+	a.trackAlways(logo, 28, 26, 560, 40)
+	nextCtlKind = ctlKindLabel
 	sub := createWindowEx(0, "STATIC", "Launcher Plus "+launcherVersion,
-		wsChild|wsVisible|ssLeft, 20, 48, 168, 18, hwnd, 0)
+		wsChild|wsVisible|ssOwnerDraw, 30, 74, 300, 22, hwnd, 0)
 	setFont(sub, fontSmall)
-	a.trackAlways(sub, 20, 48, 168, 18)
+	a.trackAlways(sub, 30, 74, 300, 22)
 	a.setColorRole(sub, colorRoleMuted)
+
+	profile := profileDisplayName(a.accounts, a.settings.SelectedAccount,
+		a.settings.CachedAccount, a.accountKnown)
+	a.profileName = createWindowEx(0, "BUTTON", profile,
+		wsChild|wsVisible|wsTabStop|bsOwnerDraw, 812, 42, 262, 44, hwnd, idProfile)
+	setFont(a.profileName, fontBold)
+	nextCtlKind = ctlKindProfileName
+	nextCtlID = idProfile
+	a.trackAlways(a.profileName, 812, 42, 262, 44)
+	a.profileAvatar = createWindowEx(0, "BUTTON", profile,
+		wsChild|wsVisible|wsTabStop|bsOwnerDraw, 1092, 34, 64, 64, hwnd, idProfileAvatar)
+	setFont(a.profileAvatar, fontTitle)
+	nextCtlKind = ctlKindAvatar
+	nextCtlID = idProfileAvatar
+	a.trackAlways(a.profileAvatar, 1092, 34, 64, 64)
+
 	for i, name := range sectionNames {
 		btn := createWindowEx(0, "BUTTON", name,
-			wsChild|wsVisible|wsTabStop|bsPushButton|bsLeft,
-			10, int32(84+i*48), 188, 40, hwnd, uintptr(idNavBase+i))
+			wsChild|wsVisible|wsTabStop|bsOwnerDraw,
+			12, int32(150+i*52), 184, 46, hwnd, uintptr(idNavBase+i))
 		setFont(btn, fontNav)
 		a.navBtns = append(a.navBtns, btn)
-		a.trackAlways(btn, 10, int32(84+i*48), 188, 40)
+		nextCtlKind = ctlKindNav
+		nextCtlID = idNavBase + i
+		a.trackAlways(btn, 12, int32(150+i*52), 184, 46)
 	}
+	nextCtlKind = ctlKindLabel
 	ver := createWindowEx(0, "STATIC",
 		"Silnik i logowanie:\noficjalny Horizon\n\nMody i konwersja:\ncache przy instalacji",
-		wsChild|wsVisible|ssLeft, 20, 540, 168, 76, hwnd, 0)
+		wsChild|wsVisible|ssOwnerDraw, 20, 692, 168, 76, hwnd, 0)
 	setFont(ver, fontSmall)
-	a.trackAlways(ver, 20, 540, 168, 76)
+	a.trackAlways(ver, 20, 692, 168, 76)
 	a.setColorRole(ver, colorRoleMuted)
 
+	nextCtlKind = ctlKindLabel
 	a.statusLabel = createWindowEx(0, "STATIC", "Gotowe.",
-		wsChild|wsVisible|ssLeft, contentX, 758, contentW, 28, hwnd, 0)
+		wsChild|wsVisible|ssOwnerDraw, 20, 778, 168, 48, hwnd, 0)
 	setFont(a.statusLabel, fontSmall)
-	a.trackAlways(a.statusLabel, contentX, 758, contentW, 28)
+	a.trackAlways(a.statusLabel, 20, 778, 168, 48)
 	a.setColorRole(a.statusLabel, colorRoleMuted)
 
 	buildStartSection(a)
@@ -128,55 +151,62 @@ func (a *launcherApp) ensureSection(section int) {
 
 func buildStartSection(a *launcherApp) {
 	s := secStart
-	a.title(s, "Start")
-	intro := a.label(s, "Wybierz instancję i kliknij GRAJ. Konto i silnik gry obsługuje oficjalny Horizon.",
-		contentX, 64, contentW, 22, false)
+	title := a.labelRaw(s, "Start", contentX, 156, 320, 44, true)
+	setFont(title, fontTitle)
+	a.ctls[len(a.ctls)-1].fontRole = fontRoleTitle
+	intro := a.labelRaw(s, "Wybierz instancję i kliknij GRAJ. Konto i silnik gry obsługuje oficjalny Horizon.",
+		contentX, 204, 760, 24, false)
 	a.setColorRole(intro, colorRoleMuted)
+	badge := createWindowEx(0, "BUTTON", "LOD 1024",
+		wsChild|bsOwnerDraw, 1048, 166, 132, 36, a.hwnd, 4903)
+	setFont(badge, fontBold)
+	nextCtlKind = ctlKindBadge
+	nextCtlID = 4903
+	nextCtlRaw = true
+	a.startBadge = a.register(badge, s, 1048, 166, 132, 36)
 
-	// 1. Status gotowości — jedna ramka, równe marginesy wewnętrzne.
-	a.group(s, "1. Status gotowości", contentX, 94, contentW, 146)
-	a.homeStatus = a.edit(s, contentX+16, 122, contentW-32, 102, true, true)
+	// 1. Status gotowości — karta jak na referencji.
+	a.groupRaw(s, "1. Status gotowości", contentX, 240, contentW, 164)
+	a.fieldFrame(s, contentX+24, 282, contentW-48, 104, true)
+	a.homeStatus = a.labelRaw(s, "", contentX+24, 282, contentW-48, 104, false)
 
-	// 2. Wybór gry i konto — trzy wyrównane kolumny, duży GRAJ po lewej,
-	// akcje konta w równej siatce po prawej (bez rozrzuconych przycisków).
-	a.group(s, "2. Wybór gry i konto", contentX, 256, contentW, 188)
-	a.label(s, "Instancja:", contentX+16, 286, 420, 22, true)
-	a.homeInstanceCombo = a.combo(s, contentX+16, 310, 420, idHomeInstanceCombo)
-	a.label(s, "Build / wersja:", contentX+452, 286, 220, 22, true)
-	a.homeVersionCombo = a.combo(s, contentX+452, 310, 220, idHomeVersionCombo)
-	a.label(s, "Konto Microsoft:", contentX+688, 286, 240, 22, true)
-	a.homeAccountCombo = a.combo(s, contentX+688, 310, 240, idHomeAccountCombo)
+	// 2. Wybór gry i konto — trzy pola, ogromny fioletowy GRAJ,
+	// po prawej logowanie i odświeżanie.
+	a.groupRaw(s, "2. Wybór gry i konto", contentX, 420, contentW, 244)
+	a.labelRaw(s, "Instancja", contentX+24, 458, 292, 22, true)
+	a.homeInstanceCombo = a.comboRaw(s, contentX+24, 484, 292, idHomeInstanceCombo)
+	a.labelRaw(s, "Build / wersja", contentX+332, 458, 292, 22, true)
+	a.homeVersionCombo = a.comboRaw(s, contentX+332, 484, 292, idHomeVersionCombo)
+	a.labelRaw(s, "Konto Microsoft", contentX+640, 458, 292, 22, true)
+	a.homeAccountCombo = a.comboRaw(s, contentX+640, 484, 292, idHomeAccountCombo)
 
-	play := a.button(s, "GRAJ", contentX+16, 356, 300, 68, idPlay)
+	play := a.buttonRaw(s, "GRAJ", contentX+24, 536, 548, 92, idPlay)
 	a.playBtn = play
 	setFont(play, fontBig)
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleBig
-	a.button(s, "Zaloguj konto Microsoft", contentX+332, 356, 292, 30, idSignIn)
-	a.refreshBtn = a.button(s, "Odśwież status", contentX+636, 356, 292, 30, idRefreshStatus)
-	a.button(s, "Wybierz konto", contentX+332, 394, 140, 30, idAccountSelect)
-	a.button(s, "Odśwież konto", contentX+484, 394, 140, 30, idAccountRefresh)
-	a.button(s, "Wyloguj konto", contentX+636, 394, 140, 30, idAccountSignOut)
-	a.button(s, "Oficjalny", contentX+788, 394, 140, 30, idOpenOfficial)
+	a.buttonRaw(s, "Zaloguj konto Microsoft", contentX+588, 536, 344, 42, idSignIn)
+	a.refreshBtn = a.buttonRaw(s, "Odśwież status", contentX+588, 586, 344, 42, idRefreshStatus)
 
-	// 3. Widok i gra ze znajomymi — dwie równe kolumny.
-	a.group(s, "3. Widok i gra ze znajomymi", contentX, 460, contentW, 176)
-	a.label(s, "Preset widoku:", contentX+16, 490, 440, 22, true)
-	a.homePresetCombo = a.combo(s, contentX+16, 514, 440, idHomePresetCombo)
-	a.button(s, "Zastosuj preset", contentX+16, 556, 200, 36, idHomeApplyPreset)
-	zoomHint := a.label(s, "Zoom w grze: przytrzymaj C i kręć kółkiem myszy.",
-		contentX+232, 556, 224, 36, false)
+	// 3. Dodatkowe funkcje pod widoczną kompozycją referencji:
+	// preset, kod zaproszenia i akcje konta w jednej karcie.
+	a.groupRaw(s, "3. Widok, konto i gra ze znajomymi", contentX, 680, contentW, 146)
+	a.labelRaw(s, "Preset widoku:", contentX+24, 712, 190, 20, true)
+	a.homePresetCombo = a.comboRaw(s, contentX+24, 736, 190, idHomePresetCombo)
+	a.buttonRaw(s, "Zastosuj", contentX+222, 736, 86, 36, idHomeApplyPreset)
+	a.labelRaw(s, "Kod zaproszenia:", contentX+324, 712, 150, 20, true)
+	a.joinCodeEdit = a.editRaw(s, contentX+324, 736, 190, 36, false, false)
+	a.buttonRaw(s, "Dołącz", contentX+522, 736, 86, 36, idJoinCode)
+	a.labelRaw(s, "Konto:", contentX+624, 712, 120, 20, true)
+	a.buttonRaw(s, "Wybierz", contentX+624, 736, 150, 36, idAccountSelect)
+	a.buttonRaw(s, "Odśwież", contentX+782, 736, 150, 36, idAccountRefresh)
+	a.gameStatus = a.labelRaw(s, "Status gry: nieuruchomiona z tego launchera.",
+		contentX+24, 782, 284, 36, true)
+	zoomHint := a.labelRaw(s, "Zoom w grze: przytrzymaj C i kręć kółkiem myszy.",
+		contentX+324, 782, 284, 36, false)
 	a.setColorRole(zoomHint, colorRoleMuted)
-
-	a.label(s, "Dołącz do znajomych kodem zaproszenia:", contentX+488, 490, 440, 22, true)
-	a.joinCodeEdit = a.edit(s, contentX+488, 514, 440, 34, false, false)
-	a.button(s, "Dołącz kodem", contentX+488, 556, 200, 36, idJoinCode)
-	joinHint := a.label(s, "Kod pochodzi z gry znajomego. Hostowanie odbywa się w grze.",
-		contentX+704, 552, 224, 48, false)
-	a.setColorRole(joinHint, colorRoleMuted)
-
-	a.gameStatus = a.label(s, "Status gry: nieuruchomiona z tego launchera.",
-		contentX, 650, 620, 24, true)
-	a.lastPlayed = a.label(s, "", contentX+636, 650, 308, 24, false)
+	a.buttonRaw(s, "Wyloguj", contentX+624, 782, 150, 36, idAccountSignOut)
+	a.buttonRaw(s, "Oficjalny", contentX+782, 782, 150, 36, idOpenOfficial)
+	a.lastPlayed = a.labelRaw(s, "", contentX+474, 712, 134, 20, false)
 	a.setColorRole(a.lastPlayed, colorRoleMuted)
 }
 
@@ -483,7 +513,7 @@ func buildLauncherSettingsSection(a *launcherApp) {
 		idSetApplyPersonalization)
 	a.button(s, "Resetuj personalizację", contentX+312, 514, 280, 42,
 		idSetResetPersonalization)
-	note := a.label(s, "Reset wraca do zielonego motywu, normalnej czcionki i 100%.",
+	note := a.label(s, "Reset wraca do ciemnego fioletu Horizon, normalnej czcionki i 100%.",
 		contentX+608, 514, 320, 42, false)
 	a.setColorRole(note, colorRoleMuted)
 
@@ -908,9 +938,24 @@ func (a *launcherApp) refreshSettingsControls() {
 	a.refreshPersonalizationControls()
 }
 
+// updateProfile odświeża nazwę i awatar w prawym górnym rogu.
+func (a *launcherApp) updateProfile() {
+	name := profileDisplayName(a.accounts, a.settings.SelectedAccount,
+		a.settings.CachedAccount, a.accountKnown)
+	setText(a.profileName, name)
+	setText(a.profileAvatar, name)
+	if a.profileAvatar != 0 {
+		proc(user32, "InvalidateRect").Call(a.profileAvatar, 0, 0)
+	}
+	if a.profileName != 0 {
+		proc(user32, "InvalidateRect").Call(a.profileName, 0, 0)
+	}
+}
+
 // updateHomeStatus renders only from cache — no disk or CLI access, so it
 // can be called freely on the UI thread. Paths live in Install/Instances.
 func (a *launcherApp) updateHomeStatus() {
+	a.updateProfile()
 	data := homeStatusData{
 		CLIFound:     a.cli != "",
 		Loading:      a.loading,
@@ -969,6 +1014,7 @@ func (a *launcherApp) fetchRemote(force bool) {
 }
 
 func (a *launcherApp) refreshAccountVersionControls() {
+	a.updateProfile()
 	var accLabels []string
 	accSel := 0
 	for i, acc := range a.accounts {
@@ -991,7 +1037,7 @@ func (a *launcherApp) refreshAccountVersionControls() {
 	}
 	fillCombo(a.homeAccountCombo, accLabels, accSel)
 
-	verLabels := append([]string{"latest (auto-aktualizacje)"}, a.versions...)
+	verLabels := append([]string{"Najnowsza stabilna"}, a.versions...)
 	verSel := 0
 	for i, v := range a.versions {
 		if v == a.settings.SelectedVersion {

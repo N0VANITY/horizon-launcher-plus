@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.3.1"
+const launcherVersion = "1.4.0"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
@@ -58,6 +58,7 @@ type LauncherSettings struct {
 	Accent               string           `json:"accent,omitempty"`
 	FontSize             string           `json:"font_size,omitempty"`
 	WindowOpacity        int              `json:"window_opacity,omitempty"`
+	AppearanceVersion    int              `json:"appearance_version,omitempty"`
 	LastPlayed           string           `json:"last_played"`
 	LastInstancePlayed   string           `json:"last_instance_played"`
 	LocalServers         []Server         `json:"local_servers,omitempty"`
@@ -75,7 +76,8 @@ type Server struct {
 func defaultLauncherSettings() LauncherSettings {
 	return LauncherSettings{Preset: "zbalansowany", WhilePlaying: "stay",
 		CheckUpdatesOnStart: true, Theme: defaultTheme, Accent: defaultAccent,
-		FontSize: defaultFontSize, WindowOpacity: defaultWindowOpacity}
+		FontSize: defaultFontSize, WindowOpacity: defaultWindowOpacity,
+		AppearanceVersion: appearanceVersion}
 }
 
 // launcherDataDir: %APPDATA%\HorizonLauncherPlus (Windows),
@@ -112,6 +114,7 @@ func loadLauncherSettings(path string) (LauncherSettings, error) {
 	if len(data) == 0 {
 		return settings, nil
 	}
+	settings.AppearanceVersion = 0 // brak pola = ustawienia sprzed 1.4.0
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return defaultLauncherSettings(),
 			fmt.Errorf("Plik ustawień %s jest uszkodzony (%v) — używam ustawień domyślnych.", path, err)

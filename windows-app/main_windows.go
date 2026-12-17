@@ -33,10 +33,9 @@ func defWndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 	return r
 }
 
-// Ultralekkie tło: płaskie prostokąty treści i sidebara, cienka linia
-// oraz pasek akcentu z personalizacji. Zero gradientów, cieni i logo
-// rysowanego ręcznie. WS_CLIPCHILDREN sprawia, że rodzic nie maluje
-// pod kontrolkami, więc ruch myszy niczego nie odmalowuje.
+// Tło 1.4.0 jest cache'owane w theme_windows.go. WS_CLIPCHILDREN
+// sprawia, że rodzic nie maluje pod kontrolkami, więc ruch myszy
+// niczego nie odmalowuje.
 var brushCache = map[uintptr]uintptr{}
 
 func cachedBrush(color uintptr) uintptr {
@@ -52,20 +51,8 @@ func fillRectColor(hdc uintptr, rc rect, color uintptr) {
 	proc(user32, "FillRect").Call(hdc, uintptr(unsafe.Pointer(&rc)), cachedBrush(color))
 }
 
-// backgroundAt zwraca płaski kolor otoczenia kontrolki: sidebar albo treść.
-func backgroundAt(hwnd uintptr) (uintptr, uintptr) {
-	if app != nil && hwnd != 0 {
-		if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
-			if app.ctls[idx].x < 208 {
-				return uintptr(currentPalette.Sidebar), brushSidebar
-			}
-		}
-	}
-	return uintptr(currentPalette.BG), brushBG
-}
-
 func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
-	proc(gdi32, "SetBkMode").Call(hdc, 1)
+	proc(gdi32, "SetBkMode").Call(hdc, 1) // TRANSPARENT
 	if message == wmCtlColorEdit || message == wmCtlColorListBox {
 		proc(gdi32, "SetTextColor").Call(hdc, uintptr(currentPalette.Text))
 		proc(gdi32, "SetBkColor").Call(hdc, uintptr(currentPalette.Input))
@@ -73,11 +60,9 @@ func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
 	}
 	role := colorRoleNormal
 	inSidebar := false
-	if app != nil && hwnd != 0 {
-		if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
-			role = app.ctls[idx].colorRole
-			inSidebar = app.ctls[idx].x < 208
-		}
+	if c, ok := ctlFor(hwnd); ok {
+		role = c.colorRole
+		inSidebar = c.x < sidebarW && c.y >= headerH
 	}
 	text := currentPalette.Text
 	if inSidebar {
@@ -85,7 +70,7 @@ func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
 	}
 	switch role {
 	case colorRoleAccent:
-		text = currentPalette.Accent
+		text = currentPalette.Accent2
 	case colorRoleMuted:
 		text = currentPalette.Muted
 		if inSidebar {
@@ -93,24 +78,10 @@ func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
 		}
 	}
 	proc(gdi32, "SetTextColor").Call(hdc, uintptr(text))
-	color, brush := backgroundAt(hwnd)
-	proc(gdi32, "SetBkColor").Call(hdc, color)
-	return brush
-}
-
-func drawBackground(hdc uintptr, client rect) {
-	fillRectColor(hdc, client, uintptr(currentPalette.BG))
-	if app == nil {
-		return
-	}
-	side := app.scaledRect(0, 0, 208, designH)
-	fillRectColor(hdc, side, uintptr(currentPalette.Sidebar))
-	edge := app.scaledRect(207, 0, 1, designH)
-	fillRectColor(hdc, edge, uintptr(currentPalette.Border))
-	accentSide := app.scaledRect(0, 0, 5, designH)
-	fillRectColor(hdc, accentSide, uintptr(currentPalette.Accent))
-	accentTop := app.scaledRect(208, 0, designW-208, 4)
-	fillRectColor(hdc, accentTop, uintptr(currentPalette.Accent))
+	// Przezroczyste tło etykiet/checkboxów: pod spodem jest cache
+	// mgławicy albo karta, więc nie ma jasnych prostokątów.
+	hollow, _, _ := proc(gdi32, "GetStockObject").Call(5) // NULL_BRUSH
+	return hollow
 }
 
 func handleCommand(id, code int) {
@@ -130,6 +101,14 @@ func handleCommand(id, code int) {
 	}()
 	if id >= idNavBase && id < idNavBase+secCount {
 		a.switchSection(id - idNavBase)
+		return
+	}
+	if id == idProfile || id == idProfileAvatar {
+		if len(a.accounts) == 0 {
+			a.signIn()
+		} else {
+			a.switchSection(secLauncherSettings)
+		}
 		return
 	}
 	switch id {
@@ -347,6 +326,10 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintp
 		return 1
 	case wmCtlColorStatic, wmCtlColorEdit, wmCtlColorListBox, wmCtlColorBtn:
 		return ctlColor(wparam, lparam, message)
+	case wmDrawItem:
+		return handleDrawItem(lparam)
+	case wmMeasureItem:
+		return 1
 	case wmCommand:
 		handleCommand(int(wparam&0xFFFF), int((wparam>>16)&0xFFFF))
 		return 0
@@ -392,7 +375,7 @@ const (
 )
 
 func benchLabel(parent uintptr, text string, x, y, w, h int32, bold bool) {
-	hwnd := createWindowEx(0, "STATIC", text, wsChild|wsVisible|ssLeft, x, y, w, h, parent, 0)
+	hwnd := createWindowEx(0, "STATIC", text, wsChild|wsVisible|ssOwnerDraw, x, y, w, h, parent, 0)
 	if bold {
 		setFont(hwnd, fontBold)
 	} else {
@@ -401,7 +384,7 @@ func benchLabel(parent uintptr, text string, x, y, w, h int32, bold bool) {
 }
 
 func benchButton(parent uintptr, text string, x, y, w, h int32, id int) {
-	hwnd := createWindowEx(0, "BUTTON", text, wsChild|wsVisible|wsTabStop|bsPushButton,
+	hwnd := createWindowEx(0, "BUTTON", text, wsChild|wsVisible|wsTabStop|bsOwnerDraw,
 		x, y, w, h, parent, uintptr(id))
 	setFont(hwnd, fontBold)
 }
@@ -535,6 +518,8 @@ func benchWndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result 
 		return 1
 	case wmCtlColorStatic, wmCtlColorEdit, wmCtlColorListBox, wmCtlColorBtn:
 		return ctlColor(wparam, lparam, message)
+	case wmDrawItem:
+		return handleDrawItem(lparam)
 	case wmCommand:
 		switch int(wparam & 0xFFFF) {
 		case idBenchSave:
@@ -625,9 +610,11 @@ func applyWindowOpacity(hwnd uintptr, settings LauncherSettings) {
 func (a *launcherApp) applyPersonalization() {
 	normalizePersonalization(&a.settings)
 	currentPalette = paletteForSettings(a.settings)
+	invalidateBackgroundCache()
 	brushBG = cachedBrush(uintptr(currentPalette.BG))
 	brushSidebar = cachedBrush(uintptr(currentPalette.Sidebar))
 	brushInput = cachedBrush(uintptr(currentPalette.Input))
+	brushCard = cachedBrush(uintptr(currentPalette.Card))
 	userFontScale = fontScaleForSettings(a.settings)
 	if fontNormal != 0 {
 		oldFonts := []uintptr{fontNormal, fontBold, fontTitle, fontBig,
@@ -647,6 +634,7 @@ func (a *launcherApp) applyPersonalization() {
 		applyWindowOpacity(a.hwnd, a.settings)
 		proc(user32, "InvalidateRect").Call(a.hwnd, 0, 1)
 		for _, c := range a.ctls {
+			applyDarkControlTheme(c.hwnd)
 			if c.visible {
 				proc(user32, "InvalidateRect").Call(c.hwnd, 0, 0)
 			}
@@ -714,6 +702,8 @@ func main() {
 	brushBG = cachedBrush(uintptr(currentPalette.BG))
 	brushSidebar = cachedBrush(uintptr(currentPalette.Sidebar))
 	brushInput = cachedBrush(uintptr(currentPalette.Input))
+	brushCard = cachedBrush(uintptr(currentPalette.Card))
+	registerCardClass()
 	watchdogStop := make(chan struct{})
 	startWatchdog(watchdogStop)
 	defer close(watchdogStop)

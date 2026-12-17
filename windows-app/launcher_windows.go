@@ -39,19 +39,25 @@ const (
 	wsClipChildren     = 0x02000000
 	wsExClientEdge     = 0x00000200
 
-	bsPushButton    = 0x00000000
-	bsDefPushButton = 0x00000001
-	bsAutoCheckbox  = 0x00000003
-	bsGroupBox      = 0x00000007
-	bsLeft          = 0x00000100
-	esMultiline     = 0x00000004
-	esAutoVScroll   = 0x00000040
-	esReadOnly      = 0x00000800
-	cbsDropDown     = 0x00000002
-	cbsDropDownList = 0x00000003
-	cbsHasStrings   = 0x00000200
-	lbsNotify       = 0x00000001
-	ssLeft          = 0x00000000
+	bsPushButton      = 0x00000000
+	bsDefPushButton   = 0x00000001
+	bsAutoCheckbox    = 0x00000003
+	bsGroupBox        = 0x00000007
+	bsOwnerDraw       = 0x0000000B
+	bsLeft            = 0x00000100
+	esMultiline       = 0x00000004
+	esAutoVScroll     = 0x00000040
+	esReadOnly        = 0x00000800
+	cbsDropDown       = 0x00000002
+	cbsDropDownList   = 0x00000003
+	cbsOwnerDrawFixed = 0x00000010
+	cbsHasStrings     = 0x00000200
+	lbsNotify         = 0x00000001
+	lbsOwnerDrawFixed = 0x00000010
+	lbsHasStrings     = 0x00000040
+	ssLeft            = 0x00000000
+	ssOwnerDraw       = 0x0000000D
+	ssNotify          = 0x00000100
 
 	wmDestroy         = 0x0002
 	wmSize            = 0x0005
@@ -65,19 +71,23 @@ const (
 	wmCtlColorEdit    = 0x0133
 	wmCtlColorListBox = 0x0134
 	wmCtlColorBtn     = 0x0135
+	wmDrawItem        = 0x002B
+	wmMeasureItem     = 0x002C
 	wmApp             = 0x8000
 	wmJobDone         = wmApp + 1
 
-	cbAddString    = 0x0143
-	cbResetContent = 0x014B
-	cbGetCurSel    = 0x0147
-	cbSetCurSel    = 0x014E
-	cbnSelChange   = 1
+	cbSetItemHeight = 0x0153
+	cbAddString     = 0x0143
+	cbResetContent  = 0x014B
+	cbGetCurSel     = 0x0147
+	cbSetCurSel     = 0x014E
+	cbnSelChange    = 1
 
-	lbAddString    = 0x0180
-	lbResetContent = 0x0184
-	lbGetCurSel    = 0x0188
-	lbSetCurSel    = 0x0186
+	lbSetItemHeight = 0x01A0
+	lbAddString     = 0x0180
+	lbResetContent  = 0x0184
+	lbGetCurSel     = 0x0188
+	lbSetCurSel     = 0x0186
 
 	bmGetCheck = 0x00F0
 	bmSetCheck = 0x00F1
@@ -93,13 +103,13 @@ const (
 	swShow = 5
 )
 
-// Kolory (COLORREF = BGR) pochodzą z personalizacji 1.3.1, ale nadal
-// są wyłącznie płaskie: standardowe kontrolki Win32, zero gradientów,
-// cieni, obrazów tła i hover. Zmiana motywu odmalowuje okno raz;
-// ruch myszy nie wywołuje żadnego odmalowania.
+// Kolory (COLORREF = BGR) pochodzą z personalizacji. Owner-draw jest
+// statyczny: tło/mgławica są cache'owane, przyciski rysują się tylko
+// przy własnym WM_DRAWITEM, bez timera hover i repaintu przy myszy.
 var (
 	currentPalette                                    = paletteForSettings(defaultLauncherSettings())
-	brushBG, brushSidebar, brushInput                 uintptr
+	brushBG, brushSidebar, brushInput, brushCard      uintptr
+	uxtheme                                           = syscall.NewLazyDLL("uxtheme.dll")
 	fontNormal, fontBold, fontTitle, fontBig, fontNav uintptr
 	fontSmall, fontEyebrow, fontLogo                  uintptr
 	appInstance                                       uintptr
@@ -201,6 +211,19 @@ func setText(hwnd uintptr, text string) {
 	lastControlText[hwnd] = text
 	proc(user32, "SetWindowTextW").Call(hwnd,
 		uintptr(unsafe.Pointer(utf16Ptr(text))))
+	if app != nil {
+		if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
+			c := app.ctls[idx]
+			if c.visible && (c.kind == ctlKindLabel || c.kind == ctlKindProfileName) {
+				if c.laidOut {
+					rc := rect{c.lastX, c.lastY, c.lastX + c.lastW, c.lastY + c.lastH}
+					proc(user32, "InvalidateRect").Call(app.hwnd,
+						uintptr(unsafe.Pointer(&rc)), 1)
+				}
+				proc(user32, "InvalidateRect").Call(hwnd, 0, 0)
+			}
+		}
+	}
 }
 
 func getText(hwnd uintptr) string {
@@ -323,12 +346,12 @@ func scaledFontSize(size float64) int32 {
 func createFonts() {
 	fontNormal = makeFontWeight(scaledFontSize(14), 400)
 	fontBold = makeFontWeight(scaledFontSize(14), 650)
-	fontTitle = makeFontWeight(scaledFontSize(24), 700)
+	fontTitle = makeFontWeight(scaledFontSize(30), 750)
 	fontBig = makeFontWeight(scaledFontSize(28), 800)
 	fontNav = makeFontWeight(scaledFontSize(13), 600)
 	fontSmall = makeFontWeight(scaledFontSize(11), 400)
 	fontEyebrow = makeFontWeight(scaledFontSize(10), 700)
-	fontLogo = makeFontWeight(scaledFontSize(20), 800)
+	fontLogo = makeFontWeight(scaledFontSize(25), 800)
 }
 
 func makeBrush(color uintptr) uintptr {
@@ -510,17 +533,33 @@ const (
 	idSetOpacityCombo         = 4811
 	idSetApplyPersonalization = 4812
 	idSetResetPersonalization = 4813
+	idProfile                 = 4901
+	idProfileAvatar           = 4902
 )
 
 // ---------- stan aplikacji ----------
 
+const (
+	ctlKindNormal = iota
+	ctlKindLabel
+	ctlKindButton
+	ctlKindNav
+	ctlKindCard
+	ctlKindField
+	ctlKindBadge
+	ctlKindProfileName
+	ctlKindAvatar
+)
+
 type ctl struct {
 	hwnd      uintptr
-	section   int // -1 = zawsze widoczna (sidebar/status)
+	section   int // -1 = zawsze widoczna (nagłówek/sidebar/status)
 	x, y      int32
 	w, h      int32
 	fontRole  int
 	colorRole int
+	kind      int
+	id        int
 	visible   bool
 	// Ostatni zastosowany prostokąt — layout pomija niezmienione kontrolki.
 	lastX, lastY, lastW, lastH int32
@@ -587,12 +626,15 @@ type launcherApp struct {
 	busy        bool
 	gameRunning bool
 
-	statusLabel uintptr
-	homeStatus  uintptr
-	gameStatus  uintptr
-	lastPlayed  uintptr
-	playBtn     uintptr
-	refreshBtn  uintptr
+	statusLabel   uintptr
+	profileName   uintptr
+	profileAvatar uintptr
+	startBadge    uintptr
+	homeStatus    uintptr
+	gameStatus    uintptr
+	lastPlayed    uintptr
+	playBtn       uintptr
+	refreshBtn    uintptr
 
 	homeInstanceCombo, homeVersionCombo, homeAccountCombo uintptr
 	homePresetCombo, joinCodeEdit                         uintptr
@@ -637,11 +679,27 @@ const (
 
 // register zapisuje projektowe współrzędne kontrolki podane przy
 // tworzeniu — bez GetWindowRect/ScreenToClient na każdą kontrolkę.
+var nextCtlKind, nextCtlID int
+var nextCtlRaw bool
+
+// register zapisuje współrzędne projektowe. Sekcje inne niż Start są
+// projektowane w starym układzie i przesuwane pod nagłówek 1.4.0
+// (y' = 140 + 0,82y), dzięki czemu wszystkie funkcje mieszczą się
+// pod profilem bez przepisywania każdej sekcji. Start używa raw.
 func (a *launcherApp) register(hwnd uintptr, section int, x, y, w, h int32) uintptr {
 	role := pendingFontRoles[hwnd]
+	kind, id, raw := nextCtlKind, nextCtlID, nextCtlRaw
+	nextCtlKind, nextCtlID, nextCtlRaw = ctlKindNormal, 0, false
+	if section >= 0 && !raw {
+		y = 140 + int32(float64(y)*0.82+0.5)
+		h = int32(float64(h)*0.92 + 0.5)
+		if h < 18 {
+			h = 18
+		}
+	}
 	a.ctls = append(a.ctls, ctl{
 		hwnd: hwnd, section: section, x: x, y: y, w: w, h: h,
-		fontRole: role,
+		fontRole: role, kind: kind, id: id,
 	})
 	if a.ctlByHwnd == nil {
 		a.ctlByHwnd = map[uintptr]int{}
@@ -787,12 +845,8 @@ func (a *launcherApp) switchSection(section int) {
 	if changed {
 		diagInfo("ui", "sekcja: %s", sectionPlainNames[section])
 		diagSetOp("sekcja:" + sectionPlainNames[section])
-		for i, btn := range a.navBtns {
-			if i == section {
-				setText(btn, "▶ "+sectionNames[i])
-			} else {
-				setText(btn, sectionNames[i])
-			}
+		for _, btn := range a.navBtns {
+			proc(user32, "InvalidateRect").Call(btn, 0, 0)
 		}
 		if a.layoutW > 0 && a.layoutH > 0 {
 			a.layoutControls(a.layoutW, a.layoutH)
@@ -1010,11 +1064,12 @@ func (a *launcherApp) flushSettingsSave() {
 
 const contentX = 236
 const contentW = 944
-const cardX = 224
-const cardW = 968
+const headerH = 134
+const sidebarW = 208
 
 func (a *launcherApp) label(section int, text string, x, y, w, h int32, bold bool) uintptr {
-	hwnd := createWindowEx(0, "STATIC", text, wsChild|ssLeft, x, y, w, h, a.hwnd, 0)
+	nextCtlKind = ctlKindLabel
+	hwnd := createWindowEx(0, "STATIC", text, wsChild|ssOwnerDraw, x, y, w, h, a.hwnd, 0)
 	if bold {
 		setFont(hwnd, fontBold)
 	} else {
@@ -1024,6 +1079,13 @@ func (a *launcherApp) label(section int, text string, x, y, w, h int32, bold boo
 }
 
 func (a *launcherApp) title(section int, text string) {
+	// Jedna duża karta treści pod nagłówkiem — ten sam styl co Start.
+	nextCtlRaw = true
+	card := createWindowEx(0, cardClassName, "", wsChild,
+		contentX-14, 148, contentW+28, 662, a.hwnd, 0)
+	setFont(card, fontBold)
+	nextCtlKind = ctlKindCard
+	a.register(card, section, contentX-14, 148, contentW+28, 662)
 	eyebrow := a.label(section, sectionEyebrows[section], contentX+2, 10, contentW, 18, true)
 	setFont(eyebrow, fontEyebrow)
 	// register() odczytało rolę fontu przed podmianą na eyebrow — popraw ją.
@@ -1034,31 +1096,65 @@ func (a *launcherApp) title(section int, text string) {
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleTitle
 }
 
-// group tworzy natywną ramkę BS_GROUPBOX. Powstaje przed kontrolkami
-// w środku, więc te ostatnie są wyżej w kolejności Z. Ramka tylko
-// porządkuje układ — nie rysujemy jej ręcznie i nie reaguje na hover.
+// group tworzy zaokrągloną kartę (własna klasa, statyczny WM_PAINT).
+// Powstaje przed kontrolkami w środku, więc te są wyżej w kolejności Z.
 func (a *launcherApp) group(section int, text string, x, y, w, h int32) uintptr {
-	hwnd := createWindowEx(0, "BUTTON", text, wsChild|bsGroupBox,
+	hwnd := createWindowEx(0, cardClassName, text, wsChild,
 		x, y, w, h, a.hwnd, 0)
 	setFont(hwnd, fontBold)
+	nextCtlKind = ctlKindCard
 	a.register(hwnd, section, x, y, w, h)
 	a.setColorRole(hwnd, colorRoleAccent)
 	return hwnd
 }
 
-// button tworzy standardowy przycisk Win32. Zero owner-draw, gradientów
-// i hover — Windows rysuje go sam i ruch myszy niczego nie odmalowuje.
+func (a *launcherApp) groupRaw(section int, text string, x, y, w, h int32) uintptr {
+	nextCtlRaw = true
+	return a.group(section, text, x, y, w, h)
+}
+
+func (a *launcherApp) labelRaw(section int, text string, x, y, w, h int32, bold bool) uintptr {
+	nextCtlRaw = true
+	return a.label(section, text, x, y, w, h, bold)
+}
+
+// button tworzy owner-draw przycisk w stylu referencji. Rysuje się
+// tylko przy WM_DRAWITEM (klik/focus/zmiana tekstu), bez hover timera.
 func (a *launcherApp) button(section int, text string, x, y, w, h int32, id int) uintptr {
-	style := uint32(wsChild | wsTabStop | bsPushButton)
-	if id == idPlay {
-		style = wsChild | wsTabStop | bsDefPushButton
-	}
+	style := uint32(wsChild | wsTabStop | bsOwnerDraw)
 	hwnd := createWindowEx(0, "BUTTON", text, style, x, y, w, h, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNav)
+	nextCtlKind = ctlKindButton
+	nextCtlID = id
 	return a.register(hwnd, section, x, y, w, h)
 }
 
+func (a *launcherApp) buttonRaw(section int, text string, x, y, w, h int32, id int) uintptr {
+	nextCtlRaw = true
+	return a.button(section, text, x, y, w, h, id)
+}
+
+// fieldFrame rysuje zaokrąglone obramowanie pola; natywna kontrolka
+// jest wstawiana 2 px w środku i zachowuje klawiaturę/focus.
+func (a *launcherApp) fieldFrame(section int, x, y, w, h int32, raw bool) {
+	hwnd := createWindowEx(0, cardClassName, "", wsChild,
+		x-2, y-2, w+4, h+4, a.hwnd, 0)
+	setFont(hwnd, fontNormal)
+	nextCtlKind = ctlKindField
+	nextCtlRaw = raw
+	a.register(hwnd, section, x-2, y-2, w+4, h+4)
+}
+
+func applyDarkControlTheme(hwnd uintptr) {
+	if currentPalette.Dark {
+		proc(uxtheme, "SetWindowTheme").Call(hwnd,
+			uintptr(unsafe.Pointer(utf16Ptr("DarkMode_Explorer"))), 0)
+	}
+}
+
 func (a *launcherApp) edit(section int, x, y, w, h int32, multiline, readonly bool) uintptr {
+	raw := nextCtlRaw
+	a.fieldFrame(section, x, y, w, h, raw)
 	style := uint32(wsChild | wsTabStop)
 	if multiline {
 		style |= esMultiline | esAutoVScroll | wsVScroll
@@ -1068,22 +1164,47 @@ func (a *launcherApp) edit(section int, x, y, w, h int32, multiline, readonly bo
 	}
 	hwnd := createWindowEx(0, "EDIT", "", style, x, y, w, h, a.hwnd, 0)
 	setFont(hwnd, fontNormal)
+	applyDarkControlTheme(hwnd)
+	nextCtlRaw = raw
 	return a.register(hwnd, section, x, y, w, h)
 }
 
 func (a *launcherApp) combo(section int, x, y, w int32, id int) uintptr {
+	raw := nextCtlRaw
+	a.fieldFrame(section, x, y, w, 36, raw)
 	hwnd := createWindowEx(0, "COMBOBOX", "",
-		wsChild|wsTabStop|cbsDropDownList|cbsHasStrings,
-		x, y, w, 240, a.hwnd, uintptr(id))
+		wsChild|wsTabStop|cbsDropDownList|cbsHasStrings|cbsOwnerDrawFixed,
+		x, y, w, 280, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
-	return a.register(hwnd, section, x, y, w, 32)
+	applyDarkControlTheme(hwnd)
+	sendMessage(hwnd, cbSetItemHeight, ^uintptr(0), 30)
+	sendMessage(hwnd, cbSetItemHeight, 0, 28)
+	nextCtlID = id
+	nextCtlRaw = raw
+	return a.register(hwnd, section, x, y, w, 36)
+}
+
+func (a *launcherApp) comboRaw(section int, x, y, w int32, id int) uintptr {
+	nextCtlRaw = true
+	return a.combo(section, x, y, w, id)
+}
+
+func (a *launcherApp) editRaw(section int, x, y, w, h int32, multiline, readonly bool) uintptr {
+	nextCtlRaw = true
+	return a.edit(section, x, y, w, h, multiline, readonly)
 }
 
 func (a *launcherApp) list(section int, x, y, w, h int32, id int) uintptr {
+	raw := nextCtlRaw
+	a.fieldFrame(section, x, y, w, h, raw)
 	hwnd := createWindowEx(0, "LISTBOX", "",
-		wsChild|wsVScroll|wsTabStop|lbsNotify,
+		wsChild|wsVScroll|wsTabStop|lbsNotify|lbsOwnerDrawFixed|lbsHasStrings,
 		x, y, w, h, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
+	applyDarkControlTheme(hwnd)
+	sendMessage(hwnd, lbSetItemHeight, 0, 26)
+	nextCtlID = id
+	nextCtlRaw = raw
 	return a.register(hwnd, section, x, y, w, h)
 }
 
@@ -1091,6 +1212,8 @@ func (a *launcherApp) check(section int, text string, x, y, w int32, id int) uin
 	hwnd := createWindowEx(0, "BUTTON", text,
 		wsChild|wsTabStop|bsAutoCheckbox, x, y, w, 26, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
+	nextCtlKind = ctlKindLabel
+	nextCtlID = id
 	return a.register(hwnd, section, x, y, w, 26)
 }
 

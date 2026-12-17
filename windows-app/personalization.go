@@ -1,14 +1,17 @@
 package main
 
-// Personalizacja wyglądu (1.3.1): wyłącznie płaskie kolory i standardowe
-// kontrolki Win32. Bez obrazów tła, animacji, gradientów i hover —
-// zmiana motywu odmalowuje okno raz, ruch myszy nie robi nic.
+import "strings"
+
+// Personalizacja wyglądu (1.4.0): domyślny ciemny granatowo-fioletowy
+// wygląd z referencji Jakuba. Tło/mgławica i owner-draw są statyczne
+// i cache'owane; bez animacji, timera hover i odmalowywania przy myszy.
 
 const (
-	defaultTheme         = "zielony"
-	defaultAccent        = "zielony"
+	defaultTheme         = "horizon"
+	defaultAccent        = "fioletowy"
 	defaultFontSize      = "normalna"
 	defaultWindowOpacity = 100
+	appearanceVersion    = 2
 )
 
 type personalizationOption struct {
@@ -17,6 +20,7 @@ type personalizationOption struct {
 }
 
 var themeOptions = []personalizationOption{
+	{Key: "horizon", Label: "Horizon (ciemny fiolet)"},
 	{Key: "jasny", Label: "Jasny"},
 	{Key: "ciemny", Label: "Ciemny"},
 	{Key: "zielony", Label: "Zielony (Minecraft)"},
@@ -83,9 +87,19 @@ func windowOpacityIndex(opacity int) int {
 	return 0
 }
 
-// normalizePersonalization naprawia stare settings.json (bez nowych pól)
-// i nieprawidłowe wartości, zawsze wracając do bezpiecznych domyślnych.
+// normalizePersonalization naprawia stare settings.json i nieprawidłowe
+// wartości. Jednorazowa migracja 1.4.0: domyślny zielony motyw+akcent
+// z 1.3.1 przechodzi na ciemny fiolet z referencji; świadomie inny
+// motyw/akcent zostaje zachowany. Inne ustawienia nie są kasowane.
 func normalizePersonalization(settings *LauncherSettings) {
+	if settings.AppearanceVersion < appearanceVersion {
+		if (settings.Theme == "" || settings.Theme == "zielony") &&
+			(settings.Accent == "" || settings.Accent == "zielony") {
+			settings.Theme = defaultTheme
+			settings.Accent = defaultAccent
+		}
+		settings.AppearanceVersion = appearanceVersion
+	}
 	if !validPersonalizationKey(themeOptions, settings.Theme) {
 		settings.Theme = defaultTheme
 	}
@@ -129,15 +143,25 @@ func windowOpacityAlpha(settings LauncherSettings) byte {
 // uiPalette przechowuje kolory jako COLORREF (0x00BBGGRR), tak jak Win32.
 type uiPalette struct {
 	BG           uint32
+	BG2          uint32
+	Header       uint32
 	Sidebar      uint32
 	Panel        uint32
+	Card         uint32
+	Card2        uint32
 	Input        uint32
+	Button       uint32
+	Button2      uint32
 	Border       uint32
 	Text         uint32
 	Muted        uint32
 	SidebarText  uint32
 	SidebarMuted uint32
 	Accent       uint32
+	Accent2      uint32
+	Play         uint32
+	Play2        uint32
+	Success      uint32
 	Dark         bool
 }
 
@@ -151,7 +175,7 @@ func accentColor(accent string, dark bool) uint32 {
 		case "niebieski":
 			return colorRef(108, 182, 255)
 		case "fioletowy":
-			return colorRef(183, 156, 255)
+			return colorRef(167, 139, 250)
 		case "pomaranczowy":
 			return colorRef(255, 184, 107)
 		case "rozowy":
@@ -178,6 +202,17 @@ func paletteForSettings(settings LauncherSettings) uiPalette {
 	normalizePersonalization(&settings)
 	var palette uiPalette
 	switch settings.Theme {
+	case "horizon":
+		palette = uiPalette{
+			BG: colorRef(10, 13, 24), BG2: colorRef(18, 20, 38),
+			Header: colorRef(17, 22, 36), Sidebar: colorRef(13, 18, 30),
+			Panel: colorRef(25, 31, 48), Card: colorRef(22, 28, 45),
+			Card2: colorRef(31, 38, 60), Input: colorRef(20, 26, 42),
+			Button: colorRef(30, 37, 56), Button2: colorRef(38, 46, 68),
+			Border: colorRef(62, 72, 99), Text: colorRef(244, 246, 252),
+			Muted: colorRef(178, 186, 205), SidebarText: colorRef(238, 241, 250),
+			SidebarMuted: colorRef(164, 174, 196), Dark: true,
+		}
 	case "ciemny":
 		palette = uiPalette{
 			BG:           colorRef(23, 27, 33),
@@ -228,6 +263,73 @@ func paletteForSettings(settings LauncherSettings) uiPalette {
 			SidebarMuted: colorRef(84, 98, 112),
 		}
 	}
+	if palette.BG2 == 0 {
+		palette.BG2 = palette.BG
+	}
+	if palette.Header == 0 {
+		palette.Header = palette.Sidebar
+	}
+	if palette.Card == 0 {
+		palette.Card = palette.Panel
+	}
+	if palette.Card2 == 0 {
+		palette.Card2 = palette.Panel
+	}
+	if palette.Button == 0 {
+		palette.Button = palette.Panel
+	}
+	if palette.Button2 == 0 {
+		palette.Button2 = palette.Panel
+	}
 	palette.Accent = accentColor(settings.Accent, palette.Dark)
+	palette.Accent2 = palette.Accent
+	palette.Play = palette.Accent
+	palette.Play2 = palette.Accent
+	if settings.Theme == "horizon" && settings.Accent == "fioletowy" {
+		palette.Accent = colorRef(167, 139, 250)
+		palette.Accent2 = colorRef(196, 181, 253)
+		palette.Play = colorRef(76, 29, 149)
+		palette.Play2 = colorRef(124, 58, 237)
+	}
+	if palette.Dark {
+		palette.Success = colorRef(74, 222, 128)
+	} else {
+		palette.Success = colorRef(22, 101, 52)
+	}
 	return palette
+}
+
+// profileDisplayName wybiera nazwę profilu w prawym górnym rogu:
+// wybrane konto Horizona, potem cache/ostatni wybór, a bez konta
+// czytelny stan zamiast pustego miejsca.
+func profileDisplayName(accounts []AccountInfo, selected, cached string, known bool) string {
+	for _, acc := range accounts {
+		if acc.Selected || (selected != "" && acc.Name == selected) {
+			if name := strings.TrimSpace(acc.Name); name != "" {
+				return name
+			}
+		}
+	}
+	if len(accounts) > 0 {
+		if name := strings.TrimSpace(accounts[0].Name); name != "" {
+			return name
+		}
+	}
+	if name := strings.TrimSpace(cached); name != "" {
+		return name
+	}
+	if name := strings.TrimSpace(selected); name != "" {
+		return name
+	}
+	if known {
+		return "Niezalogowany"
+	}
+	return "Profil"
+}
+
+func profileInitial(name string) string {
+	for _, r := range strings.TrimSpace(name) {
+		return strings.ToUpper(string(r))
+	}
+	return "P"
 }
