@@ -1,0 +1,12 @@
+# Toolchainy i artefakty lokalne
+.toolchain/
+dist/*.exe
+dist/*.zip
+dist/*.sha256
+dist/horizon-mody-selftest.txt
+__pycache__/
+*.pyc
+.venv-build/
+upstream-horizon/
+windows-app/resource_windows_amd64.syso
+windows-app/assets/*.ico

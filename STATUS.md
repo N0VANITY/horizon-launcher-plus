@@ -1,0 +1,179 @@
+# STATUS — Horizon Launcher Plus 1.1.0 (pełny launcher)
+
+Data: 2026-12-17. Kod jest opublikowany w repozytorium
+`komputerowy/horizon-launcher-plus`; gotowy plik `.exe` jest publikowany
+w GitHub Releases przez workflow budowania.
+
+## Korekta zakresu i wynik
+
+Jakub wskazał, że od początku chciał **pełnoprawny launcher na bazie
+Horizon Launcher**, a `horizon-mody.exe` był głównie menedżerem modów.
+Zbudowano więc nowy program będący głównym punktem wejścia do gry, w którym
+mody są jedną z dziewięciu sekcji:
+
+- **`dist/horizon-launcher-plus.exe`** — PE32+ executable (GUI) x86-64,
+  6328320 bajtów (6,0 MiB), Go 1.22.12, Win32 bez CGO,
+  nowoczesny ciemny polski interfejs z nawigacją boczną, ikoną
+  i VERSIONINFO 1.1.0.
+- SHA-256: `e6e7f849c2b457a0f6e814889b1e7c65fe11192eb1e953e48eb4c5758607105f` (też w `dist/horizon-launcher-plus.exe.sha256`).
+- Plik jest **niepodpisany** — SmartScreen: „Więcej informacji → Uruchom
+  mimo to".
+- Autotest: `horizon-launcher-plus.exe --selftest` zapisuje
+  `horizon-launcher-plus-selftest.txt` obok programu.
+- Zrzut GUI (Wine/Xvfb): `dist/horizon-launcher-plus-gui.png`.
+
+## Redesign GUI 1.1.0
+
+Na prośbę Jakuba interfejs został wyraźnie unowocześniony bez zmiany
+funkcji i bez trybu non-premium: głęboka granatowa paleta, karty
+grupujące treść każdej z dziewięciu sekcji, gradient fiolet–cyjan,
+znak graficzny i aktywna nawigacja z kropką/indykatorem, eyebrow-y
+sekcji, większy miętowo-cyjanowy przycisk GRAJ, spójne przyciski
+i pola, stany hover/focus/pressed/disabled, ciemny pasek tytułu
+(Windows 11: także zaokrąglone rogi), centrowane okno oraz
+proporcjonalne skalowanie kontrolek i fontów przy zmianie rozmiaru
+i DPI (Per-Monitor V2 z fallbackiem). Zrzut: `dist/horizon-launcher-plus-gui.png`.
+
+## Decyzja architektury: wariant B, nie fork
+
+**Wybrano wariant B:** nowy kompletny polski launcher (Go/Win32), który
+legalnie deleguje silnik gry, logowanie Microsoft, weryfikację własności
+Minecraft: Java Edition, pobieranie plików z Mojanga i podpisane
+aktualizacje do **oficjalnego launchera Horizona przez jego udokumentowane
+CLI**. Nasz kod nie zawiera kodu Horizona ani Mojanga i nie dołącza binariów
+Horizona; instalator pobieramy wyłącznie z oficjalnych wydań
+`horizon-rust/horizon` (allowlista hostów, weryfikacja rozmiaru i SHA-256,
+gdy wydanie podaje digest) i uruchamiamy tylko za zgodą użytkownika.
+
+**Wariant A (fork) odrzucony**, bo:
+
+1. Logowanie Microsoft w forku wymaga **własnej rejestracji Azure i
+   akceptacji Mojang (App ID)** — rejestracja Horizona obejmuje tylko jego
+   własne buildy; używanie jej przez fork byłoby niedozwolone, a bez własnej
+   rejestracji przycisk GRAJ by nie działał. Proces akceptacji trwa dni–
+   tygodnie.
+2. Dystrybucja forka pociąga obowiązki LGPL-3.0-or-later i utrzymywanie
+   merge'y z szybko zmieniającym się upstream.
+3. Budowa Rust/GPUI launchera na Windows x64 z tego środowiska Linuksa nie
+   jest udokumentowana/praktyczna, a Go cross-kompilacja jest już sprawdzona
+   w tym projekcie.
+
+Nie wyciągamy tokenów ani danych logowania; nie używamy wewnętrznego
+`account session`. Konta obsługuje wyłącznie oficjalny launcher.
+
+## Działające sekcje
+
+1. **Start / Graj** — status instalacji/konta (bez tokenów), instancja,
+   build, konto, duży GRAJ (`play` przez CLI), status procesu, ostatnie
+   uruchomienie, szybki preset, dołączanie kodem zaproszenia, logowanie/
+   wybór/odświeżenie/wylogowanie konta przez CLI.
+2. **Instalacja i aktualizacje** — wykrywanie Horizona, pobranie oficjalnego
+   instalatora z weryfikacją, strona pobierania, `update --check`/`update`,
+   naprawa przez `prepare`, przygotowanie z własnej kopii Minecrafta albo
+   `prepare --download` dla właściciela gry, notatki wydania.
+3. **Instancje** — lista, tworzenie, klonowanie, zmiana nazwy, usuwanie
+   z potwierdzeniem (kosz/kopia zapasowa), wybór aktywnej, folder,
+   eksport/import zip i import przez CLI, ręczny wybór folderu; osobne
+   mody/ustawienia per instancja.
+4. **Wersje/buildy** — zainstalowane/dostępne, instalacja latest/wybranej,
+   usuwanie, przypięcie buildu do instancji, przygotowanie wersji.
+5. **Mody i paczki** — drag-and-drop `.jar/.mrpack/.hmod/.zip/.hshader`,
+   polski raport zgodności (działa/częściowo/wymaga portu/niepotrzebny),
+   konwersja danych/assetów do `.hmod` z cache SHA-256 przy instalacji,
+   potwierdzenie modów natywnych/częściowych, włączanie/wyłączanie,
+   wyszukiwanie i instalacja projektów z rejestru/Modrinth przez CLI,
+   aktualizacje modów, resource/shader packi, data packi światów,
+   import modpacków przez oficjalne CLI.
+6. **Ustawienia gry** — presety Wydajność/Zbalansowany/Daleki widok/
+   Maksymalny, własny render 2–64 i LOD 0/64/128/256/512/1024 (tylko
+   zweryfikowane klucze `renderDistance`/`lodDistance`), kopie zapasowe
+   i przywracanie konfiguracji, wyjaśnienie zoomu.
+7. **Serwery** — lista/dodawanie/usuwanie/dołączanie multiplayer przez CLI
+   (lokalna lista bez Horizona), serwery dedykowane: tworzenie (z akceptacją
+   EULA), start/stop/status/logi, zapominanie.
+8. **Logi i diagnostyka** — log gry/launchera/crasha, kopiowanie, folder
+   logów, autotest, formularz benchmarku FPS A/B/C/D (CSV/JSON), informacje
+   o systemie.
+9. **Ustawienia launchera** — ścieżka CLI, zachowanie okna podczas gry,
+   domyślny preset, sprawdzanie aktualizacji przy starcie, foldery danych,
+   opis działania i ograniczeń prawnych. Ustawienia w
+   `%APPDATA%\HorizonLauncherPlus\settings.json`.
+
+## Tabela parytetu: Horizon Launcher vs Horizon Launcher Plus
+
+| Funkcja | Oficjalny Horizon Launcher | Horizon Launcher Plus |
+|---|---|---|
+| Gra (silnik, LOD, FPS) | tak | tak — ten sam silnik przez CLI |
+| Logowanie Microsoft + owner-check | tak | delegowane do oficjalnego launchera |
+| Instancje, buildy, aktualizacje | tak | tak, przez udokumentowane CLI |
+| Mody `.hmod`, rejestr/Modrinth | tak | tak + polski raport i konwersja `.jar` |
+| Resource/shader/data packi | tak | tak (CLI + lokalnie) |
+| Serwery multiplayer, dołączanie | tak | tak |
+| Serwery dedykowane (podstawy) | tak | tworzenie/start/stop/status/logi |
+| Pełny panel serwera (gracze/TPS/RAM/konsola/backup/web) | tak | **nie — oficjalne GUI** |
+| Zaproszenia Tailscale / limity dostępu | tak | **nie — oficjalne GUI** (dołączanie kodem: tak) |
+| Hostowanie Play with Friends | w grze | w grze (jak oficjalnie) |
+| Wardrobe, Shop, wyróżnione serwery, motywy | tak | **nie — oficjalne GUI** |
+| Przeniesienie danych na inny dysk | tak | **nie — oficjalne GUI** |
+| Logowanie w oknie prywatnym / głowy profili | tak | **nie — oficjalne GUI** |
+| Cofanie zaufania do kodu natywnego | tak | **nie — oficjalne GUI** (Settings → Storage) |
+| Tryb offline / offline names | nie (z założenia) | nie |
+| Polski interfejs, presety LOD/zoom, benchmark | nie | tak (nasza wartość dodana) |
+
+## Ograniczenia (uczciwie)
+
+- **Kod Java modów (Fabric/Forge/NeoForge, mixiny) nie wykona się
+  w Horizonie.** Automatycznie przenosimy dane i assety; logika wymaga
+  ręcznego portu. Raport mówi: działa / częściowo / wymaga portu /
+  niepotrzebny. Konwersja przy instalacji + cache = zero kosztu w grze.
+- Zoom: oficjalny mod 10×, Navi's Camera 50×; **100× nie istnieje** (wymaga
+  własnego moda WASM). Zoom nie pokazuje niewczytanego terenu — daleki
+  widok daje LOD do 1024 chunków (uproszczony teren, może kosztować FPS).
+- **Parytet FPS niezmierzony.** Silnik jest ten sam, ale deklaracja wymaga
+  benchmarku A/B/C na komputerze Jakuba wg `BENCHMARK.md`.
+- Nie testowano na prawdziwym Windows ani prawdziwej instancji Horizona;
+  CLI parsujemy defensywnie (JSON tam, gdzie dostępne, inaczej tekst).
+- Gra wymaga własnego konta Microsoft z Minecraft: Java Edition. Projekt
+  nieoficjalny, niepowiązany z Mojang/Microsoft/Horizon.
+
+## Testy i weryfikacja
+
+- Go: `go test ./...` — **19 testów** (rdzeń modów + launcher: ustawienia,
+  argumenty CLI, parsowanie kont/wersji, cykl życia instancji, paczki,
+  backup/restore, weryfikacja instalatora i błędów sieci, logi, mock CLI
+  dla GRAJ/aktualizacji/serwerów, autotest). `go vet` dla Windows zgłasza
+  3 ostrzeżenia `unsafe.Pointer` przy rzutowaniu `lparam` Win32 (typowe
+  dla obsługi komunikatów; bez wpływu na działanie).
+- Python: `python3 -m unittest discover -s tests` — **50 testów OK**.
+- Wine 9: `--selftest` — **26/26 kroków OK** (18 launchera + 8 modów),
+  raport w `dist/horizon-launcher-plus-selftest.txt`; GUI 1.1.0 uruchomione
+  pod Wine/Xvfb i zweryfikowane wizualnie na ekranie Start oraz wybranych
+  sekcjach (poprawiono przycinanie etykiet, centrowanie przycisków
+  i repaint tła z dziećmi).
+
+## Budowanie
+
+```bash
+cd windows-app
+python3 tools/make_resources.py   # ikona + VERSIONINFO (.syso)
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+  -ldflags="-s -w -H windowsgui" -o ../dist/horizon-launcher-plus.exe .
+```
+
+Preferowane Go 1.22 (runtime działa pod Wine 9 i starszym Windows 10).
+
+## Następny test na Windows Jakuba
+
+1. Uruchomić `horizon-launcher-plus.exe` (SmartScreen: „Więcej informacji"
+   → „Uruchom mimo to").
+2. Sekcja **Instalacja i aktualizacje**: zainstalować oficjalny Horizon,
+   jeśli go nie ma.
+3. Sekcja **Start / Graj**: „Zaloguj się (Microsoft)" — kod na
+   microsoft.com/link, konto z Minecraft: Java Edition.
+4. Sprawdzić wykrycie instancji/buildu/konta, zastosować preset
+   **Zbalansowany**, kliknąć **GRAJ**.
+5. Zainstalować 2–3 ulubione mody i sprawdzić raporty zgodności; przetestować
+   jedną paczkę resource/shader/data.
+6. Benchmark A/B/C wg `BENCHMARK.md` — dopiero potem oceniać parytet FPS.
+
+Publikacja na GitHubie odbywa się za zgodą Jakuba.
