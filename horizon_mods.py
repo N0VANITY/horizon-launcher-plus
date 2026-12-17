@@ -1202,6 +1202,11 @@ def analyze_any(path: Path):
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(
         prog="horizon_mods",
         description="Polski menedżer/konwerter modów dla Horizona (prototyp).")
