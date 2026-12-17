@@ -135,13 +135,21 @@ func TestAppearanceMigration140(t *testing.T) {
 		old.AppearanceVersion != appearanceVersion || old.SelectedAccount != "Jakub" {
 		t.Fatalf("migracja domyślnego zielonego: %+v", old)
 	}
-	// Świadomie inny motyw zostaje.
+	// 1.4.4: stary jasnoniebieski wygląd wraca do referencji,
+	// ale czcionka/przejrzystość zostają.
 	other := LauncherSettings{Theme: "jasny", Accent: "niebieski",
 		FontSize: "duza", WindowOpacity: 90}
 	normalizePersonalization(&other)
-	if other.Theme != "jasny" || other.Accent != "niebieski" ||
+	if other.Theme != "horizon" || other.Accent != "fioletowy" ||
 		other.FontSize != "duza" || other.WindowOpacity != 90 {
-		t.Fatalf("migracja zmieniła świadomy wybór: %+v", other)
+		t.Fatalf("migracja jasnoniebieskiego: %+v", other)
+	}
+	// Świadomy ciemny motyw z niebieskim akcentem zostaje.
+	blue := LauncherSettings{Theme: "horizon", Accent: "niebieski",
+		FontSize: "normalna", WindowOpacity: 100}
+	normalizePersonalization(&blue)
+	if blue.Theme != "horizon" || blue.Accent != "niebieski" {
+		t.Fatalf("migracja zmieniła świadomy akcent: %+v", blue)
 	}
 	// Po migracji użytkownik może wrócić do zielonego i wybór zostaje.
 	old.Theme, old.Accent = "zielony", "zielony"

@@ -1,17 +1,17 @@
-# Horizon Launcher Plus 1.4.3 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.4.4 — pełny polski launcher Horizona
 
 ## Pobieranie
 
-Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.3**
+Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.4**
 jest przekazywany bezpośrednio jako plik do pobrania, a po zmianie
 pliku `VERSION` automatyczny workflow GitHub Actions buduje go
-i publikuje w zakładce **Releases** jako **v1.4.3**.
+i publikuje w zakładce **Releases** jako **v1.4.4**.
 Program jest niepodpisany, więc SmartScreen może pokazać ostrzeżenie:
 „Więcej informacji → Uruchom mimo to". To główny punkt wejścia do gry:
 start, instalacja, instancje, wersje, mody i paczki, ustawienia widoku,
 serwery, logi i ustawienia launchera w jednym polskim interfejsie.
 
-Wersja 1.4.3 zachowuje odwzorowany w 1.4.0 referencyjny wygląd podany przez Jakuba:
+Wersja 1.4.4 zachowuje odwzorowany w 1.4.0 referencyjny wygląd podany przez Jakuba:
 ciemne granatowe okno z fioletową mgławicą i gwiazdkami, nagłówek
 **HORIZON LAUNCHER**, profil użytkownika (nazwa wybranego konta
 Microsoft i okrągły awatar z inicjałem) w prawym górnym rogu, sidebar
@@ -30,6 +30,16 @@ fioletu; świadomie inny motyw jest zachowany. Tło z mgławicą jest
 generowane raz do cache bitmapy, karty i przyciski rysują się tylko
 przy własnym odmalowaniu — bez animacji, timera hover i repaintu przy
 ruchu myszy, żeby nie mrugać na słabym laptopie.
+
+Wersja 1.4.4 gruntownie porządkuje GUI po teście 1.4.3 u Jakuba:
+jedna siatka layoutu bez ukrytej transformacji sekcji i bez mega-karty,
+równe kolumny/wiersze/odstępy we wszystkich 9 sekcjach, responsywna
+maksymalizacja (sidebar i profil przy krawędziach, treść z limitem
+szerokości wyśrodkowana), ciemniejsza granatowo-fioletowa paleta,
+czyszczenie duchów poprzednich sekcji przy przełączaniu, deduplikacja
+instancji, przycisk GRAJ bez tekstu „PRACUJĘ…” podczas odświeżania,
+owner-draw checkboxy i marginesy pól tekstowych. Stary jasnoniebieski
+wygląd migruje jednorazowo do ciemnego fioletu Horizon.
 
 Wersja 1.4.3 naprawia puste wnętrza kart ze zrzutu 1.4.2. Karty i ramki
 pól są osobnymi oknami Win32 z nieprzezroczystym tłem i bez jawnej

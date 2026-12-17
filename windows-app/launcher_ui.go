@@ -151,75 +151,73 @@ func (a *launcherApp) ensureSection(section int) {
 
 func buildStartSection(a *launcherApp) {
 	s := secStart
-	title := a.labelRaw(s, "Start", contentX, 156, 320, 44, true)
+	title := a.label(s, "Start", contentX, contentTop, 320, 36, true)
 	setFont(title, fontTitle)
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleTitle
-	intro := a.labelRaw(s, "Wybierz instancję i kliknij GRAJ. Konto i silnik gry obsługuje oficjalny Horizon.",
-		contentX, 204, 760, 24, false)
+	intro := a.label(s, "Wybierz instancję i kliknij GRAJ. Konto i silnik gry obsługuje oficjalny Horizon.",
+		contentX, 190, 760, 20, false)
 	a.setColorRole(intro, colorRoleMuted)
 	badge := createWindowEx(0, "BUTTON", "LOD 1024",
-		wsChild|bsOwnerDraw, 1048, 166, 132, 36, a.hwnd, idStartBadge)
+		wsChild|bsOwnerDraw, contentX+contentW-132, 150, 132, 36, a.hwnd, idStartBadge)
 	setFont(badge, fontBold)
 	nextCtlKind = ctlKindBadge
 	nextCtlID = idStartBadge
-	nextCtlRaw = true
-	a.startBadge = a.register(badge, s, 1048, 166, 132, 36)
+	a.startBadge = a.register(badge, s, contentX+contentW-132, 150, 132, 36)
 
-	// 1. Status gotowości — karta jak na referencji.
-	a.groupRaw(s, "1. Status gotowości", contentX, 240, contentW, 164)
-	a.fieldFrame(s, contentX+24, 282, contentW-48, 104, true)
-	a.homeStatus = a.labelRaw(s, "", contentX+24, 282, contentW-48, 104, false)
+	// Karta 1: status.
+	a.group(s, "1. Status gotowości", contentX, 222, contentW, 112)
+	a.fieldFrame(s, contentX+24, 262, contentW-48, 56, false)
+	a.homeStatus = a.label(s, "", contentX+24, 262, contentW-48, 56, false)
 
-	// 2. Wybór gry i konto — trzy pola, ogromny fioletowy GRAJ,
-	// po prawej logowanie i odświeżanie.
-	a.groupRaw(s, "2. Wybór gry i konto", contentX, 420, contentW, 244)
-	a.labelRaw(s, "Instancja", contentX+24, 458, 292, 22, true)
-	a.homeInstanceCombo = a.comboRaw(s, contentX+24, 484, 292, idHomeInstanceCombo)
-	a.labelRaw(s, "Build / wersja", contentX+332, 458, 292, 22, true)
-	a.homeVersionCombo = a.comboRaw(s, contentX+332, 484, 292, idHomeVersionCombo)
-	a.labelRaw(s, "Konto Microsoft", contentX+640, 458, 292, 22, true)
-	a.homeAccountCombo = a.comboRaw(s, contentX+640, 484, 292, idHomeAccountCombo)
-
-	play := a.buttonRaw(s, "GRAJ", contentX+24, 536, 548, 92, idPlay)
+	// Karta 2: trzy równe kolumny i GRAJ na 2/3 szerokości.
+	a.group(s, "2. Wybór gry i konto", contentX, 350, contentW, 198)
+	xs, ws := gridColumns(3)
+	a.label(s, "Instancja", xs[0]+24, 390, ws[0]-48, 20, true)
+	a.homeInstanceCombo = a.combo(s, xs[0]+24, 414, ws[0]-48, idHomeInstanceCombo)
+	a.label(s, "Build / wersja", xs[1]+24, 390, ws[1]-48, 20, true)
+	a.homeVersionCombo = a.combo(s, xs[1]+24, 414, ws[1]-48, idHomeVersionCombo)
+	a.label(s, "Konto Microsoft", xs[2]+24, 390, ws[2]-48, 20, true)
+	a.homeAccountCombo = a.combo(s, xs[2]+24, 414, ws[2]-48, idHomeAccountCombo)
+	play := a.button(s, "GRAJ", contentX+24, 466, 576, 68, idPlay)
 	a.playBtn = play
 	setFont(play, fontBig)
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleBig
-	a.buttonRaw(s, "Zaloguj konto Microsoft", contentX+588, 536, 344, 42, idSignIn)
-	a.refreshBtn = a.buttonRaw(s, "Odśwież status", contentX+588, 586, 344, 42, idRefreshStatus)
+	a.button(s, "Zaloguj konto Microsoft", contentX+616, 466, 304, 32, idSignIn)
+	a.refreshBtn = a.button(s, "Odśwież status", contentX+616, 502, 304, 32, idRefreshStatus)
 
-	// 3. Dodatkowe funkcje pod widoczną kompozycją referencji:
-	// preset, kod zaproszenia i akcje konta w jednej karcie.
-	a.groupRaw(s, "3. Widok, konto i gra ze znajomymi", contentX, 680, contentW, 146)
-	a.labelRaw(s, "Preset widoku:", contentX+24, 712, 190, 20, true)
-	a.homePresetCombo = a.comboRaw(s, contentX+24, 736, 190, idHomePresetCombo)
-	a.buttonRaw(s, "Zastosuj", contentX+222, 736, 86, 36, idHomeApplyPreset)
-	a.labelRaw(s, "Kod zaproszenia:", contentX+324, 712, 150, 20, true)
-	a.joinCodeEdit = a.editRaw(s, contentX+324, 736, 190, 36, false, false)
-	a.buttonRaw(s, "Dołącz", contentX+522, 736, 86, 36, idJoinCode)
-	a.labelRaw(s, "Konto:", contentX+624, 712, 120, 20, true)
-	a.buttonRaw(s, "Wybierz", contentX+624, 736, 150, 36, idAccountSelect)
-	a.buttonRaw(s, "Odśwież", contentX+782, 736, 150, 36, idAccountRefresh)
-	a.gameStatus = a.labelRaw(s, "Status gry: nieuruchomiona z tego launchera.",
-		contentX+24, 782, 284, 36, true)
-	a.homeZoomHint = a.labelRaw(s, "Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej.",
-		contentX+324, 782, 284, 36, false)
+	// Karta 3: dwie równe półkarty zamiast zatłoczonej jednej.
+	a.group(s, "3. Widok i gra ze znajomymi", contentX, 564, 464, 154)
+	a.label(s, "Preset widoku", contentX+24, 604, 416, 20, true)
+	a.homePresetCombo = a.combo(s, contentX+24, 628, 280, idHomePresetCombo)
+	a.button(s, "Zastosuj", contentX+320, 628, 120, 40, idHomeApplyPreset)
+	a.joinCodeEdit = a.edit(s, contentX+24, 676, 280, 36, false, false)
+	a.button(s, "Dołącz kodem", contentX+320, 676, 120, 36, idJoinCode)
+
+	a.group(s, "Konto", contentX+480, 564, 464, 154)
+	a.label(s, "Konto Microsoft", contentX+504, 604, 416, 20, true)
+	a.button(s, "Wybierz", contentX+504, 628, 200, 40, idAccountSelect)
+	a.button(s, "Odśwież", contentX+720, 628, 200, 40, idAccountRefresh)
+	a.button(s, "Wyloguj", contentX+504, 676, 200, 36, idAccountSignOut)
+	a.button(s, "Oficjalny", contentX+720, 676, 200, 36, idOpenOfficial)
+
+	// Stopka: trzy równe kolumny.
+	a.gameStatus = a.label(s, "Status gry: nieuruchomiona z tego launchera.",
+		xs[0], 730, ws[0], 36, true)
+	a.homeZoomHint = a.label(s, "Zoom bez limitu: przytrzymaj C i kręć kółkiem.",
+		xs[1], 730, ws[1], 36, false)
 	a.setColorRole(a.homeZoomHint, colorRoleMuted)
-	a.buttonRaw(s, "Wyloguj", contentX+624, 782, 150, 36, idAccountSignOut)
-	a.buttonRaw(s, "Oficjalny", contentX+782, 782, 150, 36, idOpenOfficial)
-	a.lastPlayed = a.labelRaw(s, "", contentX+474, 712, 134, 20, false)
+	a.lastPlayed = a.label(s, "", xs[2], 730, ws[2], 36, false)
 	a.setColorRole(a.lastPlayed, colorRoleMuted)
 
-	// Baner poprzedniej awarii: ukryty przy czystym starcie, pokazywany
-	// raz z kolejki UI po wejściu w pętlę komunikatów. Zastępuje modalne
-	// okno przed pętlą i od razu pokazuje przyczynę po polsku.
-	bannerCard := a.groupRaw(s, "Poprzednia sesja nie zamknęła się czysto",
-		contentX, 680, contentW, 146)
+	// Baner poprzedniej awarii zastępuje kartę 3 w tym samym miejscu.
+	bannerCard := a.group(s, "Poprzednia sesja nie zamknęła się czysto",
+		contentX, 564, contentW, 154)
 	a.markCrashBanner(bannerCard, idCrashBannerCard)
-	a.crashBannerText = a.labelRaw(s, "", contentX+24, 716, 568, 96, false)
+	a.crashBannerText = a.label(s, "", contentX+24, 608, 576, 96, false)
 	a.markCrashBanner(a.crashBannerText, idCrashBannerCard)
-	a.markCrashBanner(a.buttonRaw(s, "Pokaż przyczynę", contentX+624, 706, 296, 34, idCrashCauseShow), idCrashCauseShow)
-	a.markCrashBanner(a.buttonRaw(s, "Otwórz logi", contentX+624, 746, 296, 34, idCrashCauseLogs), idCrashCauseLogs)
-	a.markCrashBanner(a.buttonRaw(s, "Ukryj", contentX+624, 786, 296, 34, idCrashCauseHide), idCrashCauseHide)
+	a.markCrashBanner(a.button(s, "Pokaż przyczynę", contentX+616, 604, 304, 34, idCrashCauseShow), idCrashCauseShow)
+	a.markCrashBanner(a.button(s, "Otwórz logi", contentX+616, 646, 304, 34, idCrashCauseLogs), idCrashCauseLogs)
+	a.markCrashBanner(a.button(s, "Ukryj", contentX+616, 688, 304, 34, idCrashCauseHide), idCrashCauseHide)
 }
 
 func (a *launcherApp) markCrashBanner(hwnd uintptr, id int) {
@@ -234,16 +232,7 @@ func (a *launcherApp) setCrashBannerVisible(visible bool) {
 	if a.layoutW > 0 && a.layoutH > 0 {
 		a.layoutControls(a.layoutW, a.layoutH)
 	}
-	// Jedna ścieżka widoczności/Z-order dla Startu i banera: karta
-	// banera jest nad trzecią kartą, tekst/przyciski banera nad jego
-	// kartą, a po ukryciu baner nie przykrywa kontrolek Startu.
 	a.applyVisibility()
-	for i := range a.ctls {
-		c := &a.ctls[i]
-		if c.visible && c.section == secStart {
-			proc(user32, "InvalidateRect").Call(c.hwnd, 0, 0)
-		}
-	}
 }
 
 func (a *launcherApp) showCrashBanner() {
@@ -272,184 +261,184 @@ func buildInstallSection(a *launcherApp) {
 	a.label(s, "Oficjalny Horizon pobieramy wyłącznie z oficjalnych źródeł "+
 		"(playhorizon.dev / wydania horizon-rust/horizon na GitHubie) i weryfikujemy rozmiar oraz SHA-256, "+
 		"jeśli wydanie go podaje. Aktualizacje wykonuje sam Horizon.",
-		contentX, 66, contentW, 34, false)
-	a.installStatus = a.edit(s, contentX, 116, contentW, 162, true, true)
-
-	a.button(s, "Pobierz i zainstaluj Horizon (oficjalny)", contentX, 316, 440, 48, idInstallHorizon)
-	a.button(s, "Otwórz stronę pobierania", contentX+460, 316, 300, 48, idOpenDownloadPage)
-	a.button(s, "Sprawdź aktualizacje", contentX, 378, 300, 42, idCheckUpdates)
-	a.button(s, "Aktualizuj Horizon", contentX+320, 378, 300, 42, idDoUpdate)
-	a.button(s, "Napraw / zweryfikuj instalację", contentX+640, 378, 300, 42, idRepair)
-	a.button(s, "Przygotuj grę z mojej kopii Minecrafta", contentX, 434, 460, 42, idPrepare)
-	a.button(s, "Pobierz z Mojanga i przygotuj (właściciel gry)", contentX+480, 434, 460, 42, idPrepareDownload)
-	a.button(s, "Notatki do najnowszego wydania", contentX, 486, 360, 36, idReleaseNotes)
+		contentX, 206, contentW, 40, false)
+	a.installStatus = a.edit(s, contentX, 258, contentW, 176, true, true)
+	xs, ws := gridColumns(2)
+	a.button(s, "Pobierz i zainstaluj Horizon (oficjalny)", xs[0], 446, ws[0], 44, idInstallHorizon)
+	a.button(s, "Otwórz stronę pobierania", xs[1], 446, ws[1], 44, idOpenDownloadPage)
+	xs3, ws3 := gridColumns(3)
+	a.button(s, "Sprawdź aktualizacje", xs3[0], 502, ws3[0], 40, idCheckUpdates)
+	a.button(s, "Aktualizuj Horizon", xs3[1], 502, ws3[1], 40, idDoUpdate)
+	a.button(s, "Napraw / zweryfikuj instalację", xs3[2], 502, ws3[2], 40, idRepair)
+	a.button(s, "Przygotuj grę z mojej kopii Minecrafta", xs[0], 554, ws[0], 40, idPrepare)
+	a.button(s, "Pobierz z Mojanga i przygotuj (właściciel gry)", xs[1], 554, ws[1], 40, idPrepareDownload)
+	a.button(s, "Notatki do najnowszego wydania", xs[0], 606, ws[0], 40, idReleaseNotes)
 	a.label(s, "„Przygotuj” buduje zasoby Horizona z Twojej legalnej kopii Minecraft: Java Edition. "+
 		"Pobieranie z Mojanga działa tylko dla zalogowanego konta, które posiada grę. "+
 		"Ten launcher nie zawiera plików ani assetów Mojanga.",
-		contentX, 548, contentW, 48, false)
+		contentX, 658, contentW, 64, false)
 }
 
 func buildInstancesSection(a *launcherApp) {
 	s := secInstances
 	a.title(s, "Instancje")
 	a.label(s, "Każda instancja ma osobne światy, mody, paczki i ustawienia.",
-		contentX, 66, contentW, 28, false)
-	a.instList = a.list(s, contentX, 104, 560, 300, idInstList)
-	a.instInfo = a.edit(s, contentX+580, 104, 360, 300, true, true)
-	a.label(s, "Nazwa nowej / nowej nazwy instancji:", contentX, 418, 460, 22, true)
-	a.instNameEdit = a.edit(s, contentX, 442, 460, 32, false, false)
-	a.button(s, "Utwórz", contentX+480, 440, 140, 36, idInstCreate)
-	a.button(s, "Klonuj wybraną", contentX+640, 440, 150, 36, idInstClone)
-	a.button(s, "Zmień nazwę", contentX+810, 440, 130, 36, idInstRename)
-	a.button(s, "Wybierz jako aktywną", contentX, 490, 220, 40, idInstSelect)
-	a.button(s, "Otwórz folder", contentX+240, 490, 180, 40, idInstOpenFolder)
-	a.button(s, "Eksportuj (zip)", contentX+440, 490, 180, 40, idInstExport)
-	a.button(s, "Importuj…", contentX+640, 490, 150, 40, idInstImport)
-	a.button(s, "Usuń…", contentX+810, 490, 130, 40, idInstDelete)
-	a.button(s, "Odśwież listę", contentX, 544, 180, 38, idInstRefresh)
-	a.button(s, "Wybierz folder ręcznie…", contentX+200, 544, 260, 38, idInstPickFolder)
+		contentX, 206, contentW, 20, false)
+	a.instList = a.list(s, contentX, 238, 544, 248, idInstList)
+	a.instInfo = a.edit(s, contentX+560, 238, 384, 248, true, true)
+	a.label(s, "Nazwa nowej / nowej nazwy instancji", contentX, 498, 464, 20, true)
+	a.instNameEdit = a.edit(s, contentX, 522, 464, 40, false, false)
+	a.button(s, "Utwórz", contentX+480, 522, 144, 40, idInstCreate)
+	a.button(s, "Klonuj wybraną", contentX+640, 522, 144, 40, idInstClone)
+	a.button(s, "Zmień nazwę", contentX+800, 522, 144, 40, idInstRename)
+	xs, ws := gridColumns(4)
+	a.button(s, "Wybierz jako aktywną", xs[0], 574, ws[0], 40, idInstSelect)
+	a.button(s, "Otwórz folder", xs[1], 574, ws[1], 40, idInstOpenFolder)
+	a.button(s, "Eksportuj (zip)", xs[2], 574, ws[2], 40, idInstExport)
+	a.button(s, "Importuj…", xs[3], 574, ws[3], 40, idInstImport)
+	a.button(s, "Odśwież listę", xs[0], 626, ws[0], 40, idInstRefresh)
+	a.button(s, "Wybierz folder ręcznie…", xs[1], 626, ws[1], 40, idInstPickFolder)
+	a.button(s, "Usuń…", xs[3], 626, ws[3], 40, idInstDelete)
 	a.label(s, "Usuwanie wymaga potwierdzenia. Oficjalny launcher przenosi instancję do kosza; "+
 		"tryb lokalny przenosi ją do kopii zapasowej. Eksport nie zawiera logów, sesji ani danych konta.",
-		contentX, 596, contentW, 40, false)
+		contentX, 678, contentW, 64, false)
 }
 
 func buildVersionsSection(a *launcherApp) {
 	s := secVersions
 	a.title(s, "Wersje / buildy Horizona")
 	a.label(s, "Podpisane buildy obsługuje oficjalny launcher. Możesz przypiąć build do instancji.",
-		contentX, 66, contentW, 28, false)
-	a.verList = a.list(s, contentX, 104, 560, 360, idVerList)
-	a.verInfo = a.edit(s, contentX+580, 104, 360, 360, true, true)
-	a.button(s, "Zainstalowane", contentX, 480, 180, 42, idVerRefreshInst)
-	a.button(s, "Dostępne (internet)", contentX+200, 480, 220, 42, idVerRefreshAvail)
-	a.button(s, "Zainstaluj wybraną / latest", contentX+440, 480, 260, 42, idVerInstall)
-	a.button(s, "Usuń wybraną…", contentX+720, 480, 220, 42, idVerRemove)
-	a.button(s, "Ustaw dla aktywnej instancji", contentX, 536, 320, 42, idVerSetInstance)
-	a.button(s, "Przygotuj wybraną wersję", contentX+340, 536, 300, 42, idVerPrepare)
+		contentX, 206, contentW, 20, false)
+	a.verList = a.list(s, contentX, 238, 544, 292, idVerList)
+	a.verInfo = a.edit(s, contentX+560, 238, 384, 292, true, true)
+	xs, ws := gridColumns(3)
+	a.button(s, "Zainstalowane", xs[0], 542, ws[0], 40, idVerRefreshInst)
+	a.button(s, "Dostępne (internet)", xs[1], 542, ws[1], 40, idVerRefreshAvail)
+	a.button(s, "Zainstaluj wybraną / latest", xs[2], 542, ws[2], 40, idVerInstall)
+	a.button(s, "Ustaw dla aktywnej instancji", xs[0], 594, ws[0], 40, idVerSetInstance)
+	a.button(s, "Przygotuj wybraną wersję", xs[1], 594, ws[1], 40, idVerPrepare)
+	a.button(s, "Usuń wybraną…", xs[2], 594, ws[2], 40, idVerRemove)
+	a.label(s, "Build przypisany do instancji będzie używany przy uruchamianiu gry. "+
+		"„Przygotuj” pobiera i weryfikuje pliki przez oficjalny launcher Horizona.",
+		contentX, 646, contentW, 64, false)
 }
 
 func buildModsSection(a *launcherApp) {
 	s := secMods
 	a.title(s, "Mody i paczki")
 	a.label(s, "Przeciągnij .jar, .mrpack, .hmod albo .zip — raport zgodności zobaczysz przed instalacją.",
-		contentX, 66, contentW, 20, false)
-	a.modFileEdit = a.edit(s, contentX, 92, 720, 30, false, true)
-	a.button(s, "Wybierz plik…", contentX+740, 90, 200, 34, idModPickFile)
-	a.modVerdict = a.label(s, "Werdykt pojawi się po wyborze pliku.", contentX, 128, contentW, 26, true)
-	a.modReport = a.edit(s, contentX, 156, 600, 190, true, true)
-	a.label(s, "Zainstalowane mody aktywnej instancji:", contentX+620, 156, 320, 22, true)
-	a.modsList = a.list(s, contentX+620, 180, 320, 130, idModsList)
-	a.button(s, "Włącz", contentX+620, 318, 100, 30, idModEnable)
-	a.button(s, "Wyłącz", contentX+730, 318, 100, 30, idModDisable)
-	a.button(s, "Odśwież", contentX+840, 318, 100, 30, idModsRefresh)
-
+		contentX, 206, contentW, 20, false)
+	a.modFileEdit = a.edit(s, contentX, 238, 728, 40, false, true)
+	a.button(s, "Wybierz plik…", contentX+744, 238, 200, 40, idModPickFile)
+	a.modVerdict = a.label(s, "Werdykt pojawi się po wyborze pliku.", contentX, 290, contentW, 22, true)
+	a.modReport = a.edit(s, contentX, 320, 600, 140, true, true)
+	a.label(s, "Zainstalowane mody aktywnej instancji", contentX+616, 320, 328, 20, true)
+	a.modsList = a.list(s, contentX+616, 348, 328, 84, idModsList)
+	a.button(s, "Włącz", contentX+616, 440, 104, 36, idModEnable)
+	a.button(s, "Wyłącz", contentX+728, 440, 104, 36, idModDisable)
+	a.button(s, "Odśwież", contentX+840, 440, 104, 36, idModsRefresh)
 	a.modForceCheck = a.check(s, "Mimo to wyciągnij dane (mody „niepotrzebne”)",
-		contentX, 354, 420, idModForce)
-	a.button(s, "Zainstaluj", contentX+440, 348, 180, 40, idModInstall)
+		contentX, 476, 600, idModForce)
+	a.button(s, "Zainstaluj", contentX+616, 476, 328, 40, idModInstall)
 
-	a.label(s, "Szukaj w rejestrze Horizona / Modrinth (nazwa lub id projektu):",
-		contentX, 400, 520, 22, true)
-	a.modSearchEdit = a.edit(s, contentX, 424, 420, 32, false, false)
-	a.button(s, "Szukaj", contentX+440, 422, 120, 36, idModSearch)
-	a.button(s, "Zainstaluj projekt", contentX+580, 422, 180, 36, idModInstallProj)
-	a.button(s, "Aktualizacje modów", contentX+780, 422, 160, 36, idModsUpdateCheck)
+	a.label(s, "Szukaj w rejestrze Horizona / Modrinth (nazwa lub id projektu)",
+		contentX, 528, 464, 20, true)
+	a.modSearchEdit = a.edit(s, contentX, 552, 432, 40, false, false)
+	a.button(s, "Szukaj", contentX+448, 552, 128, 40, idModSearch)
+	a.button(s, "Zainstaluj projekt", contentX+592, 552, 160, 40, idModInstallProj)
+	a.button(s, "Aktualizacje modów", contentX+768, 552, 176, 40, idModsUpdateCheck)
 
-	a.label(s, "Paczki:", contentX, 470, 80, 22, true)
-	a.packKindCombo = a.combo(s, contentX+80, 466, 220, idPackKindCombo)
+	a.label(s, "Paczki", contentX, 604, 120, 20, true)
+	a.packKindCombo = a.combo(s, contentX+136, 604, 200, idPackKindCombo)
 	fillCombo(a.packKindCombo, []string{"Resource packi", "Shader packi"}, 0)
-	a.packsList = a.list(s, contentX, 500, 420, 110, idPacksList)
-	a.button(s, "Dodaj paczkę…", contentX+440, 500, 170, 34, idPackAdd)
-	a.button(s, "Włącz paczkę", contentX+440, 542, 170, 34, idPackOn)
-	a.button(s, "Wyłącz paczkę", contentX+440, 584, 170, 34, idPackOff)
-	a.button(s, "Usuń paczkę", contentX+440, 626, 170, 34, idPackRemove)
-
-	a.label(s, "Data packi świata:", contentX+640, 470, 180, 22, true)
-	a.worldCombo = a.combo(s, contentX+640, 494, 300, idWorldCombo)
-	a.datapacksList = a.list(s, contentX+640, 532, 300, 78, idDatapacksList)
-	a.button(s, "Dodaj data pack…", contentX+640, 618, 145, 34, idDatapackAdd)
-	a.button(s, "Usuń data pack", contentX+795, 618, 145, 34, idDatapackRemove)
-	a.button(s, "Aktualizuj mody", contentX, 626, 200, 34, idModsUpdate)
-	a.button(s, "Odśwież paczki", contentX+220, 626, 200, 34, idPacksRefresh)
+	a.button(s, "Aktualizuj mody", contentX+352, 604, 144, 36, idModsUpdate)
+	a.button(s, "Odśwież paczki", contentX+512, 604, 144, 36, idPacksRefresh)
+	a.label(s, "Data packi świata", contentX+672, 604, 272, 20, true)
+	a.packsList = a.list(s, contentX, 652, 360, 76, idPacksList)
+	a.button(s, "Dodaj paczkę…", contentX+376, 652, 136, 36, idPackAdd)
+	a.button(s, "Włącz paczkę", contentX+528, 652, 128, 36, idPackOn)
+	a.button(s, "Wyłącz paczkę", contentX+376, 692, 136, 36, idPackOff)
+	a.button(s, "Usuń paczkę", contentX+528, 692, 128, 36, idPackRemove)
+	a.worldCombo = a.combo(s, contentX+672, 632, 272, idWorldCombo)
+	a.datapacksList = a.list(s, contentX+672, 676, 272, 52, idDatapacksList)
+	a.button(s, "Dodaj data pack…", contentX+672, 736, 132, 32, idDatapackAdd)
+	a.button(s, "Usuń data pack", contentX+812, 736, 132, 32, idDatapackRemove)
 }
 
 func buildGameSettingsSection(a *launcherApp) {
 	s := secGameSettings
 	a.title(s, "Ustawienia gry — widok i zoom")
-	a.gameCurrent = a.label(s, "", contentX, 58, contentW, 26, true)
-	a.label(s, "Preset:", contentX, 96, 120, 22, true)
-	a.gamePresetCombo = a.combo(s, contentX+120, 92, 460, idGamePresetCombo)
-	a.gamePresetDesc = a.label(s, "", contentX, 132, 700, 52, false)
-	a.button(s, "Zastosuj preset", contentX+720, 92, 220, 44, idGameApplyPreset)
+	a.gameCurrent = a.label(s, "", contentX, 206, contentW, 20, true)
+	a.label(s, "Preset widoku", contentX, 238, 464, 20, true)
+	a.gamePresetCombo = a.combo(s, contentX, 262, 464, idGamePresetCombo)
+	a.button(s, "Zastosuj preset", contentX+480, 262, 224, 40, idGameApplyPreset)
+	a.gamePresetDesc = a.label(s, "", contentX+720, 238, 224, 64, false)
 
-	a.label(s, "Własne ustawienia (tylko zweryfikowane klucze Horizona):",
-		contentX, 204, 600, 22, true)
-	a.label(s, "Render distance (chunki 2–64):", contentX, 236, 280, 22, false)
-	a.renderEdit = a.edit(s, contentX+300, 232, 100, 32, false, false)
-	a.label(s, "Daleki teren LOD:", contentX+430, 236, 180, 22, false)
-	a.lodCombo = a.combo(s, contentX+620, 232, 160, idLODCombo)
+	a.group(s, "Własne ustawienia", contentX, 314, contentW, 116)
+	a.label(s, "Render distance (chunki 2–64)", contentX+24, 354, 280, 20, false)
+	a.renderEdit = a.edit(s, contentX+24, 378, 160, 40, false, false)
+	a.label(s, "Daleki teren LOD", contentX+336, 354, 224, 20, false)
+	a.lodCombo = a.combo(s, contentX+336, 378, 224, idLODCombo)
 	fillCombo(a.lodCombo, []string{"0", "64", "128", "256", "512", "1024"}, 3)
-	a.button(s, "Zastosuj własne", contentX+800, 230, 140, 36, idGameApplyCustom)
+	a.button(s, "Zastosuj własne", contentX+696, 378, 224, 40, idGameApplyCustom)
 
-	// Karta zoomu: domyślnie BEZ LIMITU — każde kręcenie przybliża
-	// bardziej. Opcjonalny limit tylko po świadomym wyborze.
-	a.group(s, "Zoom bez limitu (C + kółko myszy)", contentX, 278, contentW, 168)
+	a.group(s, "Zoom bez limitu (C + kółko myszy)", contentX, 442, contentW, 154)
 	a.zoomStatus = a.label(s, "Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej. "+
 		"Instaluje się sam przy uruchomieniu gry.",
-		contentX+20, 312, 900, 40, false)
-	a.label(s, "Opcjonalny limit (×):", contentX+20, 362, 190, 22, true)
-	a.zoomMaxEdit = a.edit(s, contentX+214, 356, 130, 34, false, false)
+		contentX+24, 482, contentW-48, 36, false)
+	a.label(s, "Opcjonalny limit (×)", contentX+24, 526, 200, 20, true)
+	a.zoomMaxEdit = a.edit(s, contentX+240, 522, 144, 40, false, false)
 	setText(a.zoomMaxEdit, zoomMaxEditText(a.settings.ZoomMax))
-	a.button(s, "Zastosuj zoom", contentX+356, 354, 170, 38, idGameZoomApply)
-	a.button(s, "Zainstaluj / włącz zoom", contentX+540, 354, 240, 38, idGameZoomInstall)
-	presetX := int32(contentX + 20)
+	a.button(s, "Zastosuj zoom", contentX+400, 522, 200, 40, idGameZoomApply)
+	a.button(s, "Zainstaluj / włącz zoom", contentX+616, 522, 304, 40, idGameZoomInstall)
+	presetX := int32(contentX + 24)
 	for i, preset := range zoomMaxPresets {
-		w := int32(104)
+		w := int32(112)
 		if preset == unlimitedZoomMax {
-			w = 150
+			w = 160
 		}
-		a.button(s, zoomMaxPresetLabel(preset), presetX, 402, w, 34, idGameZoomPreset0+i)
-		presetX += w + 10
+		a.button(s, zoomMaxPresetLabel(preset), presetX, 570, w, 36, idGameZoomPreset0+i)
+		presetX += w + 12
 	}
 
-	a.label(s, "Kopie zapasowe konfiguracji aktywnej instancji:", contentX, 462, 520, 22, true)
-	a.backupsList = a.list(s, contentX, 488, 520, 118, idBackupsList)
-	a.button(s, "Przywróć wybraną kopię", contentX+540, 488, 280, 42, idBackupRestore)
-	a.button(s, "Odśwież ustawienia", contentX+540, 540, 280, 40, idGameRefresh)
+	a.label(s, "Kopie zapasowe konfiguracji aktywnej instancji", contentX, 608, 544, 20, true)
+	a.backupsList = a.list(s, contentX, 632, 544, 76, idBackupsList)
+	a.button(s, "Przywróć wybraną kopię", contentX+560, 632, 384, 36, idBackupRestore)
+	a.button(s, "Odśwież ustawienia", contentX+560, 676, 384, 36, idGameRefresh)
 	a.label(s, "Przed każdą zmianą zapisuję kopię options.txt i horizon-graphics.txt. "+
 		"Przywracanie też najpierw kopiuje bieżące ustawienia, więc jest odwracalne.",
-		contentX, 618, contentW, 40, false)
+		contentX, 720, contentW, 40, false)
 }
 
 func buildServersSection(a *launcherApp) {
 	s := secServers
 	a.title(s, "Serwery")
 	a.label(s, "Serwery multiplayer aktywnej instancji i serwery dedykowane Horizon.",
-		contentX, 66, contentW, 24, false)
+		contentX, 206, contentW, 20, false)
+	a.group(s, "Serwery multiplayer", contentX, 238, 464, 380)
+	a.srvList = a.list(s, contentX+24, 278, 416, 140, idSrvList)
+	a.label(s, "Nazwa", contentX+24, 430, 416, 20, false)
+	a.srvNameEdit = a.edit(s, contentX+24, 454, 416, 40, false, false)
+	a.label(s, "Adres", contentX+24, 502, 416, 20, false)
+	a.srvAddrEdit = a.edit(s, contentX+24, 526, 416, 40, false, false)
+	a.button(s, "Dodaj", contentX+24, 574, 92, 36, idSrvAdd)
+	a.button(s, "Usuń", contentX+132, 574, 92, 36, idSrvRemove)
+	a.button(s, "Dołącz", contentX+240, 574, 92, 36, idSrvJoin)
+	a.button(s, "Odśwież", contentX+348, 574, 92, 36, idSrvRefresh)
 
-	a.label(s, "Serwery multiplayer:", contentX, 100, 440, 22, true)
-	a.srvList = a.list(s, contentX, 124, 440, 190, idSrvList)
-	a.label(s, "Nazwa:", contentX, 324, 80, 22, false)
-	a.srvNameEdit = a.edit(s, contentX+80, 320, 360, 32, false, false)
-	a.label(s, "Adres:", contentX, 362, 80, 22, false)
-	a.srvAddrEdit = a.edit(s, contentX+80, 358, 360, 32, false, false)
-	a.button(s, "Dodaj serwer", contentX, 402, 140, 38, idSrvAdd)
-	a.button(s, "Usuń serwer", contentX+155, 402, 140, 38, idSrvRemove)
-	a.button(s, "Dołącz", contentX+310, 402, 130, 38, idSrvJoin)
-	a.button(s, "Odśwież listę", contentX, 452, 180, 36, idSrvRefresh)
+	a.group(s, "Moje serwery dedykowane (hosting Horizon)", contentX+480, 238, 464, 380)
+	a.hostedList = a.list(s, contentX+504, 278, 416, 116, idHostedList)
+	a.label(s, "Nazwa nowego serwera", contentX+504, 406, 416, 20, false)
+	a.hostedNameEdit = a.edit(s, contentX+504, 430, 416, 40, false, false)
+	a.button(s, "Utwórz serwer…", contentX+504, 482, 200, 36, idHostedCreate)
+	a.button(s, "Odśwież serwery", contentX+720, 482, 200, 36, idHostedRefresh)
+	a.button(s, "Start", contentX+504, 530, 92, 36, idHostedStart)
+	a.button(s, "Stop", contentX+612, 530, 92, 36, idHostedStop)
+	a.button(s, "Status", contentX+720, 530, 92, 36, idHostedStatus)
+	a.button(s, "Logi", contentX+828, 530, 92, 36, idHostedLogs)
+	a.button(s, "Zapomnij serwer…", contentX+504, 578, 416, 32, idHostedForget)
 
-	a.label(s, "Moje serwery dedykowane (hosting Horizon):", contentX+500, 100, 440, 22, true)
-	a.hostedList = a.list(s, contentX+500, 124, 440, 190, idHostedList)
-	a.label(s, "Nazwa nowego serwera:", contentX+500, 324, 200, 22, false)
-	a.hostedNameEdit = a.edit(s, contentX+500, 348, 440, 32, false, false)
-	a.button(s, "Utwórz serwer…", contentX+500, 392, 210, 40, idHostedCreate)
-	a.button(s, "Odśwież serwery", contentX+730, 392, 210, 40, idHostedRefresh)
-	a.button(s, "Start", contentX+500, 444, 100, 38, idHostedStart)
-	a.button(s, "Stop", contentX+612, 444, 100, 38, idHostedStop)
-	a.button(s, "Status", contentX+724, 444, 100, 38, idHostedStatus)
-	a.button(s, "Logi", contentX+836, 444, 104, 38, idHostedLogs)
-	a.button(s, "Zapomnij serwer…", contentX+500, 494, 220, 36, idHostedForget)
-
-	a.srvInfo = a.edit(s, contentX, 532, contentW, 158, true, true)
+	a.srvInfo = a.edit(s, contentX, 630, contentW, 124, true, true)
 	setText(a.srvInfo, crlf("Uwaga: pełny panel serwerów (gracze, TPS/RAM, konsola, backupy, "+
 		"zaproszenia Tailscale) jest w oficjalnym launcherze Horizona. Tutaj masz tworzenie, "+
 		"start/stop, status i logi przez udokumentowane CLI."))
@@ -458,23 +447,82 @@ func buildServersSection(a *launcherApp) {
 func buildLogsSection(a *launcherApp) {
 	s := secLogs
 	a.title(s, "Logi i diagnostyka")
-	a.button(s, "Log tego launchera", contentX, 60, 220, 40, idLogOwn)
-	a.button(s, "Log gry", contentX+240, 60, 150, 40, idLogGame)
-	a.button(s, "Log oficjalnego", contentX+410, 60, 200, 40, idLogLauncher)
-	a.button(s, "Raport crasha gry", contentX+630, 60, 220, 40, idLogCrash)
-	a.button(s, "Kopiuj raport diagnostyczny", contentX, 108, 320, 40, idLogReportCopy)
-	a.button(s, "Zapisz raport do wysłania", contentX+340, 108, 300, 40, idLogReportSave)
-	a.button(s, "Otwórz folder logów", contentX+660, 108, 280, 40, idLogOpenOwnDir)
-	a.button(s, "Autotest launchera", contentX, 156, 220, 40, idSelfTest)
-	a.button(s, "Benchmark FPS…", contentX+240, 156, 220, 40, idBenchmark)
-	a.button(s, "Informacje o systemie", contentX+480, 156, 260, 40, idSystemInfo)
-	a.button(s, "Wyczyść logi", contentX+760, 156, 180, 40, idLogClear)
-	a.logEdit = a.edit(s, contentX, 222, contentW, 480, true, true)
+	a.label(s, "Logi zapisują etapy startu, odświeżania i uruchamiania gry — bez tokenów i haseł.",
+		contentX, 206, contentW, 20, false)
+	xs, ws := gridColumns(4)
+	a.button(s, "Log tego launchera", xs[0], 238, ws[0], 40, idLogOwn)
+	a.button(s, "Log gry", xs[1], 238, ws[1], 40, idLogGame)
+	a.button(s, "Log oficjalnego", xs[2], 238, ws[2], 40, idLogLauncher)
+	a.button(s, "Raport crasha gry", xs[3], 238, ws[3], 40, idLogCrash)
+	xs3, ws3 := gridColumns(3)
+	a.button(s, "Kopiuj raport diagnostyczny", xs3[0], 290, ws3[0], 40, idLogReportCopy)
+	a.button(s, "Zapisz raport do wysłania", xs3[1], 290, ws3[1], 40, idLogReportSave)
+	a.button(s, "Otwórz folder logów", xs3[2], 290, ws3[2], 40, idLogOpenOwnDir)
+	a.button(s, "Autotest launchera", xs[0], 342, ws[0], 40, idSelfTest)
+	a.button(s, "Benchmark FPS…", xs[1], 342, ws[1], 40, idBenchmark)
+	a.button(s, "Informacje o systemie", xs[2], 342, ws[2], 40, idSystemInfo)
+	a.button(s, "Wyczyść logi", xs[3], 342, ws[3], 40, idLogClear)
+	a.logEdit = a.edit(s, contentX, 394, contentW, 360, true, true)
 	setText(a.logEdit, crlf("Log tego launchera zapisuje każdy etap: start, odświeżanie, "+
 		"polecenia oficjalnego Horizona, instalację zoomu i GRAJ krok po kroku.\n\n"+
 		"Po błędzie kliknij „Zapisz raport do wysłania” i wyślij powstały plik .txt — "+
 		"albo „Kopiuj raport diagnostyczny” i wklej go w czacie. "+
 		"Raport nie zawiera tokenów, haseł ani kodów logowania. Logi nie są nigdzie wysyłane automatycznie."))
+}
+
+func buildLauncherSettingsSection(a *launcherApp) {
+	s := secLauncherSettings
+	a.title(s, "Ustawienia launchera")
+	a.label(s, "Ścieżki, zachowanie okna i wygląd — zmiany zapisują się lokalnie.",
+		contentX, 206, contentW, 20, false)
+
+	a.group(s, "Podstawowe", contentX, 238, contentW, 278)
+	a.label(s, "Ścieżka oficjalnego launchera Horizona (horizon-launcher.exe)",
+		contentX+24, 278, 680, 20, true)
+	a.setCLIEdit = a.edit(s, contentX+24, 302, 680, 40, false, false)
+	a.button(s, "Wybierz plik…", contentX+720, 302, 200, 40, idSetPickCLI)
+	a.label(s, "Zachowanie okna podczas gry", contentX+24, 354, 304, 20, true)
+	a.setWhileCombo = a.combo(s, contentX+344, 354, 304, idSetWhileCombo)
+	fillCombo(a.setWhileCombo, []string{"Zostaje otwarte", "Minimalizuje się"}, 0)
+	a.label(s, "Domyślny preset widoku", contentX+24, 402, 304, 20, true)
+	a.setPresetCombo = a.combo(s, contentX+344, 402, 304, idSetPresetCombo)
+	a.setCheckUpd = a.check(s, "Sprawdzaj aktualizacje Horizona przy starcie",
+		contentX+24, 428, 464, idSetCheckUpd)
+	a.button(s, "Zapisz ustawienia", contentX+24, 476, 288, 32, idSetSave)
+	a.button(s, "Folder danych tego launchera", contentX+328, 476, 288, 32, idSetOpenData)
+	a.button(s, "Folder danych Horizona", contentX+632, 476, 288, 32, idSetOpenHorizon)
+
+	a.group(s, "Personalizacja wyglądu", contentX, 528, contentW, 154)
+	columns := []struct {
+		label string
+		x     int32
+	}{
+		{"Motyw", contentX + 24},
+		{"Kolor akcentu", contentX + 248},
+		{"Rozmiar czcionki", contentX + 472},
+		{"Przejrzystość okna", contentX + 696},
+	}
+	for _, column := range columns {
+		a.label(s, column.label, column.x, 568, 208, 20, true)
+	}
+	a.setThemeCombo = a.combo(s, contentX+24, 592, 208, idSetThemeCombo)
+	a.setAccentCombo = a.combo(s, contentX+248, 592, 208, idSetAccentCombo)
+	a.setFontCombo = a.combo(s, contentX+472, 592, 208, idSetFontCombo)
+	a.setOpacityCombo = a.combo(s, contentX+696, 592, 208, idSetOpacityCombo)
+	a.refreshPersonalizationControls()
+	a.button(s, "Zastosuj personalizację", contentX+24, 640, 280, 36, idSetApplyPersonalization)
+	a.button(s, "Resetuj personalizację", contentX+320, 640, 280, 36, idSetResetPersonalization)
+	note := a.label(s, "Reset wraca do ciemnego fioletu Horizon, normalnej czcionki i 100%.",
+		contentX+616, 640, 304, 36, false)
+	a.setColorRole(note, colorRoleMuted)
+
+	a.aboutEdit = a.edit(s, contentX, 694, contentW, 60, true, true)
+	setText(a.aboutEdit, crlf(fmt.Sprintf(
+		"%s %s — pełny polski launcher na bazie Horizon Launcher. "+
+			"Silnik gry, logowanie Microsoft, weryfikację własności Minecraft: Java Edition, "+
+			"pobieranie plików z Mojanga i podpisane aktualizacje wykonuje oficjalny launcher Horizona "+
+			"przez udokumentowane CLI. Projekt nieoficjalny, niepowiązany z Mojang/Microsoft.",
+		launcherName, launcherVersion)))
 }
 
 // refreshOwnLog pokazuje ostatnie wpisy logu tego launchera (odczyt w tle).
@@ -531,82 +579,6 @@ func (a *launcherApp) diagnosticStatus() string {
 		account, len(a.accounts), a.settings.Preset, render, lod, mods,
 		zoom, diagLastOp(), a.prevCrash)
 }
-
-func buildLauncherSettingsSection(a *launcherApp) {
-	s := secLauncherSettings
-	a.title(s, "Ustawienia launchera")
-
-	// Podstawowe ustawienia w jednej ramce, z wyrównanymi kolumnami.
-	a.group(s, "Podstawowe", contentX, 64, contentW, 286)
-	a.label(s, "Ścieżka oficjalnego launchera Horizona (horizon-launcher.exe):",
-		contentX+16, 92, 700, 22, true)
-	a.setCLIEdit = a.edit(s, contentX+16, 116, 700, 32, false, false)
-	a.button(s, "Wybierz plik…", contentX+728, 114, 200, 36, idSetPickCLI)
-
-	a.label(s, "Zachowanie okna podczas gry:", contentX+16, 164, 300, 22, true)
-	a.setWhileCombo = a.combo(s, contentX+332, 160, 260, idSetWhileCombo)
-	fillCombo(a.setWhileCombo,
-		[]string{"Zostaje otwarte", "Minimalizuje się"}, 0)
-
-	a.label(s, "Domyślny preset widoku:", contentX+16, 208, 300, 22, true)
-	a.setPresetCombo = a.combo(s, contentX+332, 204, 340, idSetPresetCombo)
-
-	a.setCheckUpd = a.check(s, "Sprawdzaj aktualizacje Horizona przy starcie",
-		contentX+16, 248, 520, idSetCheckUpd)
-
-	a.button(s, "Zapisz ustawienia", contentX+16, 282, 260, 42, idSetSave)
-	a.button(s, "Folder danych tego launchera", contentX+292, 282, 320, 42, idSetOpenData)
-	a.button(s, "Folder danych Horizona", contentX+628, 282, 300, 42, idSetOpenHorizon)
-
-	// Personalizacja: zmiany działają od razu po wyborze, bez restartu.
-	a.group(s, "Personalizacja wyglądu", contentX, 366, contentW, 236)
-	columns := []struct {
-		label string
-		x     int32
-	}{
-		{"Motyw:", contentX + 16},
-		{"Kolor akcentu:", contentX + 248},
-		{"Rozmiar czcionki:", contentX + 480},
-		{"Przejrzystość okna:", contentX + 712},
-	}
-	for _, column := range columns {
-		a.label(s, column.label, column.x, 394, 216, 22, true)
-	}
-	a.setThemeCombo = a.combo(s, contentX+16, 418, 216, idSetThemeCombo)
-	a.setAccentCombo = a.combo(s, contentX+248, 418, 216, idSetAccentCombo)
-	a.setFontCombo = a.combo(s, contentX+480, 418, 216, idSetFontCombo)
-	a.setOpacityCombo = a.combo(s, contentX+712, 418, 216, idSetOpacityCombo)
-	a.refreshPersonalizationControls()
-
-	warning := a.label(s, "Przejrzystość poniżej 100% może obciążać słaby komputer — "+
-		"zostaw 100%, jeśli okno zacznie się przycinać. Motyw, akcent i czcionka "+
-		"działają od razu po wyborze i zapisują się automatycznie.",
-		contentX+16, 466, contentW-32, 36, false)
-	a.setColorRole(warning, colorRoleMuted)
-
-	a.button(s, "Zastosuj personalizację", contentX+16, 514, 280, 42,
-		idSetApplyPersonalization)
-	a.button(s, "Resetuj personalizację", contentX+312, 514, 280, 42,
-		idSetResetPersonalization)
-	note := a.label(s, "Reset wraca do ciemnego fioletu Horizon, normalnej czcionki i 100%.",
-		contentX+608, 514, 320, 42, false)
-	a.setColorRole(note, colorRoleMuted)
-
-	a.aboutEdit = a.edit(s, contentX, 632, contentW, 92, true, true)
-	setText(a.aboutEdit, crlf(fmt.Sprintf(
-		"%s %s — pełny polski launcher na bazie Horizon Launcher.\n\n"+
-			"Jak to działa: ten program jest głównym interfejsem użytkownika. Silnik gry, logowanie Microsoft, "+
-			"weryfikację własności Minecraft: Java Edition, pobieranie plików z Mojanga i podpisane aktualizacje "+
-			"wykonuje oficjalny launcher Horizona, którym sterujemy przez jego udokumentowane CLI. "+
-			"Nie wyciągamy tokenów ani danych logowania i nie używamy rejestracji Azure Horizona.\n\n"+
-			"Dodatkowo: prosta instalacja modów z polskim raportem zgodności i konwersją danych/assetów Java do .hmod "+
-			"(cache SHA-256 przy instalacji, zero kosztu w trakcie gry), presety LOD do 1024 chunków i zoom.\n\n"+
-			"Projekt nieoficjalny, niepowiązany z Mojang/Microsoft. Gra wymaga własnego konta Microsoft "+
-			"z Minecraft: Java Edition. Parytet FPS wymaga pomiaru na Twoim komputerze (Benchmark FPS).",
-		launcherName, launcherVersion)))
-}
-
-// ---------- odświeżanie stanu (asynchroniczne, z cache) ----------
 
 func pickInstance(instances []InstanceCandidate, settings LauncherSettings) (InstanceCandidate, bool) {
 	for _, inst := range instances {

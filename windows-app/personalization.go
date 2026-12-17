@@ -14,7 +14,7 @@ const (
 	defaultAccent        = "fioletowy"
 	defaultFontSize      = "normalna"
 	defaultWindowOpacity = 100
-	appearanceVersion    = 2
+	appearanceVersion    = 3
 )
 
 type personalizationOption struct {
@@ -96,8 +96,16 @@ func windowOpacityIndex(opacity int) int {
 // motyw/akcent zostaje zachowany. Inne ustawienia nie są kasowane.
 func normalizePersonalization(settings *LauncherSettings) {
 	if settings.AppearanceVersion < appearanceVersion {
-		if (settings.Theme == "" || settings.Theme == "zielony") &&
+		if settings.AppearanceVersion < 2 &&
+			(settings.Theme == "" || settings.Theme == "zielony") &&
 			(settings.Accent == "" || settings.Accent == "zielony") {
+			settings.Theme = defaultTheme
+			settings.Accent = defaultAccent
+		}
+		// 1.4.4: stary jasnoniebieski wygląd ze zdjęć Jakuba wraca do
+		// ciemnego granatu/fioletu z referencji. Inne świadome wybory
+		// motywu/akcentu (np. horizon + niebieski) zostają bez zmian.
+		if settings.Theme == "jasny" && settings.Accent == "niebieski" {
 			settings.Theme = defaultTheme
 			settings.Accent = defaultAccent
 		}
@@ -168,6 +176,10 @@ type uiPalette struct {
 	Dark         bool
 }
 
+func colorRGB(c uint32) (int32, int32, int32) {
+	return int32(c & 0xFF), int32((c >> 8) & 0xFF), int32((c >> 16) & 0xFF)
+}
+
 func colorRef(r, g, b uint32) uint32 {
 	return r | g<<8 | b<<16
 }
@@ -207,12 +219,12 @@ func paletteForSettings(settings LauncherSettings) uiPalette {
 	switch settings.Theme {
 	case "horizon":
 		palette = uiPalette{
-			BG: colorRef(10, 13, 24), BG2: colorRef(18, 20, 38),
-			Header: colorRef(17, 22, 36), Sidebar: colorRef(13, 18, 30),
-			Panel: colorRef(25, 31, 48), Card: colorRef(22, 28, 45),
-			Card2: colorRef(31, 38, 60), Input: colorRef(20, 26, 42),
-			Button: colorRef(30, 37, 56), Button2: colorRef(38, 46, 68),
-			Border: colorRef(62, 72, 99), Text: colorRef(244, 246, 252),
+			BG: colorRef(8, 10, 18), BG2: colorRef(13, 15, 27),
+			Header: colorRef(13, 16, 27), Sidebar: colorRef(10, 13, 22),
+			Panel: colorRef(20, 24, 38), Card: colorRef(17, 21, 34),
+			Card2: colorRef(23, 28, 44), Input: colorRef(24, 29, 45),
+			Button: colorRef(24, 29, 45), Button2: colorRef(30, 36, 54),
+			Border: colorRef(52, 60, 84), Text: colorRef(244, 246, 252),
 			Muted: colorRef(178, 186, 205), SidebarText: colorRef(238, 241, 250),
 			SidebarMuted: colorRef(164, 174, 196), Dark: true,
 		}

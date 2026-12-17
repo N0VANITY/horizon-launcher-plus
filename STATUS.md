@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.4.3 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.4.4 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -11,10 +11,45 @@ poniżej — nie publikujemy jej jako finalnej. Release **v1.3.0** jest
 opublikowany, podobnie **v1.3.1**; wersja **1.4.0** odwzorowała
 referencyjny ciemny granatowo-fioletowy wygląd podany przez Jakuba,
 **1.4.1** robi zoom praktycznie bez końca, **1.4.2** naprawia
-zawieszanie UI po starcie, a **1.4.3** naprawia puste karty, sidebar
-i profil ze zrzutu Jakuba z 1.4.2 (niżej). Gotowy `.exe`
-1.4.3 jest przekazywany Jakubowi bezpośrednio w czacie, a zmiana
-`VERSION` na `1.4.3` ma uruchomić workflow publikujący Release v1.4.3.
+zawieszanie UI po starcie, **1.4.3** naprawia puste karty, sidebar
+i profil, a **1.4.4** gruntownie porządkuje siatkę GUI, maksymalizację
+i paletę po zdjęciach wszystkich sekcji 1.4.3 od Jakuba. Gotowy `.exe`
+1.4.4 jest przekazywany Jakubowi bezpośrednio w czacie, a zmiana
+`VERSION` na `1.4.4` ma uruchomić workflow publikujący Release v1.4.4.
+Poprawka testu CRLF dla 1.4.3: commit `674babd661e59f29a7e581f9026f7cfec464b209`
+(bez zmiany VERSION; Release v1.4.3 wymaga ręcznego Run workflow).
+
+## Gruntowne dopracowanie GUI 1.4.4
+
+Test 1.4.3 u Jakuba: stabilnie, bez wywalania i zacinania, ale sekcje
+wyglądały słabo — duchy poprzednich sekcji, nakładające się tytuły,
+ogromna niebieska karta z pustym dołem, nierówne przyciski, czarne
+listy/edity z gwiazdkami, 4× „Horizon (główna)”, „PRACUJĘ…” na GRAJ
+i rozjeżdżanie po maksymalizacji.
+
+Przyczyny: ukryta transformacja `y=140+0,82y, h=0,92h` w `register()`
+ściskała sekcje inne niż Start, mega-karta 972×662 zostawiała pusty
+dół, letterbox 1220×840 odsuwał sidebar/profil od krawędzi, a
+przełączanie sekcji nie czyściło odsłoniętego tła przy `WS_CLIPCHILDREN`.
+
+- Nowy `layout_grid.go`: jeden układ projektowy, tokeny odstępów,
+  równe kolumny `gridColumns`, responsywne `computeLayoutMetrics`
+  (sidebar lewa krawędź, profil prawa, treść płynna z limitem 1080,
+  czcionka od DPI/użytkownika). Wszystkie 9 sekcji przepisano na siatkę.
+- Duchy: jednorazowy `RedrawWindow` obszaru treści przy zmianie sekcji
+  (INVALIDATE|ERASE|ALLCHILDREN|UPDATENOW), bez timera/repaintu myszy.
+- Paleta Horizon przyciemniona do ciemnego granatu/fioletu; migracja
+  jasny+niebieski → horizon+fioletowy, inne wybory zachowane.
+- Deduplikacja instancji (ścieżka/CLI ID/nazwa/główna, także cache),
+  GRAJ zostaje „GRAJ” podczas odświeżania, preset combo szersze,
+  owner-draw checkboxy, marginesy editów, nieprzezroczyste tło pól.
+- Testy: Go z `-race` OK (w tym siatka dla kilku rozmiarów/czcionek,
+  deduplikacja, paleta, CRLF), Python 55/55, kompilacja testów Windows
+  OK. Wine niedostępny — podglądy z rzeczywistych współrzędnych:
+  `dist/horizon-launcher-plus-1.4.4-normal-podglad.png` i
+  `dist/horizon-launcher-plus-1.4.4-max-podglad.png`. Decyduje test Jakuba.
+- Lokalny `.exe` 1.4.4: 8578048 bajtów, PE32+ GUI x86-64, niepodpisany,
+  SHA-256 `c9d96e6bfc75d908ca2696bd83e828f592703138a4eba7cce916be576efcde90`.
 
 ## Naprawa pustych kart, sidebara i profilu 1.4.3
 

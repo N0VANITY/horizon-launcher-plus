@@ -70,10 +70,6 @@ func gdiDelete(obj uintptr) {
 	}
 }
 
-func colorRGB(c uint32) (int32, int32, int32) {
-	return int32(c & 0xFF), int32((c >> 8) & 0xFF), int32((c >> 16) & 0xFF)
-}
-
 func mixColor(a, b uint32, t float64) uint32 {
 	ar, ag, ab := colorRGB(a)
 	br, bg, bb := colorRGB(b)
@@ -227,8 +223,13 @@ var (
 
 func paletteKey() string {
 	p := currentPalette
-	return string(rune(p.BG)) + string(rune(p.BG2)) + string(rune(p.Header)) +
+	key := string(rune(p.BG)) + string(rune(p.BG2)) + string(rune(p.Header)) +
 		string(rune(p.Sidebar)) + string(rune(p.Accent)) + string(rune(p.Border))
+	if app != nil {
+		key += string(rune(app.metrics.SidebarW)) + string(rune(app.metrics.HeaderH)) +
+			string(rune(app.metrics.ContentX)) + string(rune(app.metrics.ContentW))
+	}
+	return key
 }
 
 func invalidateBackgroundCache() {
@@ -247,37 +248,41 @@ func drawBackgroundDirect(hdc uintptr, client rect) {
 	if app == nil {
 		return
 	}
-	// Mgławica i gwiazdki po prawej stronie treści — rysowane tylko
-	// przy generowaniu cache, nie przy ruchu myszy.
+	m := app.metrics
+	if m.ClientW <= 0 {
+		m = computeLayoutMetrics(client.Right-client.Left, client.Bottom-client.Top, 1, 1)
+	}
+	// Mgławica tylko jako subtelne tło strefy treści po prawej; karty
+	// i pola są nieprzezroczyste, więc gwiazdki nie wchodzą do editów.
 	if p.Dark {
 		nebula := []struct {
 			x, y, w, h int32
 			color      uint32
 		}{
-			{760, 120, 560, 300, mixColor(p.BG, p.Accent, 0.20)},
-			{880, 180, 420, 260, mixColor(p.BG, p.Accent, 0.30)},
-			{980, 110, 300, 210, mixColor(p.BG, p.Accent2, 0.26)},
-			{700, 300, 380, 220, mixColor(p.BG, p.Accent, 0.13)},
+			{m.ContentX + m.ContentW*55/100, m.HeaderH - 30, m.ContentW * 55 / 100, 260, mixColor(p.BG, p.Accent, 0.13)},
+			{m.ContentX + m.ContentW*68/100, m.HeaderH + 40, m.ContentW * 42 / 100, 220, mixColor(p.BG, p.Accent, 0.18)},
+			{m.ContentX + m.ContentW*78/100, m.HeaderH - 10, m.ContentW * 30 / 100, 180, mixColor(p.BG, p.Accent2, 0.14)},
 		}
 		for _, n := range nebula {
-			ellipseFill(hdc, app.scaledRect(n.x, n.y, n.w, n.h), n.color)
+			ellipseFill(hdc, rect{n.x, n.y, n.x + n.w, n.y + n.h}, n.color)
 		}
 		seed := uint32(0x9E3779B9)
-		for i := 0; i < 150; i++ {
+		for i := 0; i < 90; i++ {
 			seed = seed*1664525 + 1013904223
-			x := 250 + int32(seed%940)
+			x := m.ContentX + int32(seed%uint32(maxInt32(1, m.ContentW)))
 			seed = seed*1664525 + 1013904223
-			y := 145 + int32(seed%650)
-			rc := app.scaledRect(x, y, 2, 2)
-			fillRectBrush(hdc, rc, mixColor(p.BG, p.Text, 0.55))
+			y := m.HeaderH + int32(seed%uint32(maxInt32(1, m.ClientH-m.HeaderH)))
+			fillRectBrush(hdc, rect{x, y, x + 2, y + 2}, mixColor(p.BG, p.Text, 0.42))
 		}
 	}
-	header := app.scaledRect(0, 0, designW, headerH)
-	gradientRect(hdc, header, mixColor(p.Header, p.Accent, 0.06), p.Header)
-	side := app.scaledRect(0, headerH, sidebarW, designH-headerH)
-	gradientRect(hdc, side, p.Sidebar, mixColor(p.Sidebar, p.BG, 0.45))
-	fillRectBrush(hdc, app.scaledRect(0, headerH-1, designW, 1), p.Border)
-	fillRectBrush(hdc, app.scaledRect(sidebarW-1, headerH, 1, designH-headerH), p.Border)
+	// Nagłówek i sidebar wypełniają krawędzie okna także po
+	// maksymalizacji — bez letterboxu i przypadkowych pasów.
+	header := rect{client.Left, client.Top, client.Right, m.HeaderH}
+	gradientRect(hdc, header, mixColor(p.Header, p.Accent, 0.04), p.Header)
+	side := rect{client.Left, m.HeaderH, m.SidebarW, client.Bottom}
+	gradientRect(hdc, side, p.Sidebar, mixColor(p.Sidebar, p.BG, 0.35))
+	fillRectBrush(hdc, rect{client.Left, m.HeaderH - 1, client.Right, m.HeaderH}, p.Border)
+	fillRectBrush(hdc, rect{m.SidebarW - 1, m.HeaderH, m.SidebarW, client.Bottom}, p.Border)
 }
 
 func ensureBackgroundCache(client rect) bool {
@@ -433,9 +438,9 @@ func paintCard(hwnd, hdc uintptr) {
 	if title != "" {
 		oldFont := gdiSelect(hdc, fontBold)
 		setTextColor(hdc, p.Text)
-		pad := int32(18 * scale)
+		pad := int32(24 * scale)
 		drawText(hdc, title,
-			rect{rc.Left + pad, rc.Top + int32(6*scale), rc.Right - pad, rc.Top + int32(32*scale)},
+			rect{rc.Left + pad, rc.Top + int32(8*scale), rc.Right - pad, rc.Top + int32(34*scale)},
 			dtLeft|dtVCenter|dtSingleLine|dtNoPrefix|dtEndEllipsis)
 		gdiSelect(hdc, oldFont)
 	}
@@ -563,6 +568,31 @@ func drawButtonItem(item *drawItemStruct) {
 		oldFont := gdiSelect(hdc, fontBold)
 		setTextColor(hdc, p.Accent2)
 		drawText(hdc, text, rc, dtCenter|dtVCenter|dtSingleLine|dtNoPrefix)
+		gdiSelect(hdc, oldFont)
+		return
+	}
+
+	if c.kind == ctlKindCheck {
+		checked := sendMessage(item.HwndItem, bmGetCheck, 0, 0) != 0
+		boxSize := int32(20 * scale)
+		box := rect{rc.Left + 2, (rc.Top+rc.Bottom)/2 - boxSize/2,
+			rc.Left + 2 + boxSize, (rc.Top+rc.Bottom)/2 + boxSize/2}
+		fill := p.Input
+		if checked {
+			fill = mixColor(p.Play, p.Play2, 0.5)
+		}
+		roundRectFill(hdc, box, int32(5*scale), fill, p.Border, 1)
+		if checked {
+			oldFont := gdiSelect(hdc, fontBold)
+			setTextColor(hdc, colorRef(255, 255, 255))
+			drawText(hdc, "✓", box, dtCenter|dtVCenter|dtSingleLine|dtNoPrefix)
+			gdiSelect(hdc, oldFont)
+		}
+		oldFont := gdiSelect(hdc, fontNormal)
+		setTextColor(hdc, p.Text)
+		drawTextVCentered(hdc, text,
+			rect{box.Right + int32(10*scale), rc.Top, rc.Right, rc.Bottom},
+			dtLeft|dtWordBreak|dtNoPrefix)
 		gdiSelect(hdc, oldFont)
 		return
 	}
@@ -720,7 +750,7 @@ func drawListItem(item *drawItemStruct, combo bool) {
 	bg := p.Input
 	fg := p.Text
 	if selected && !isEditPart {
-		bg = mixColor(p.Card, p.Accent, 0.38)
+		bg = mixColor(p.Card, p.Accent, 0.30)
 	}
 	fillRectBrush(hdc, rc, bg)
 	text := itemText(item.HwndItem, item.ItemID, combo)
@@ -729,7 +759,7 @@ func drawListItem(item *drawItemStruct, combo bool) {
 	}
 	oldFont := gdiSelect(hdc, fontNormal)
 	setTextColor(hdc, fg)
-	pad := int32(12 * uiScale)
+	pad := int32(14 * uiScale)
 	right := rc.Right - pad
 	if combo && isEditPart {
 		right -= int32(24 * uiScale)

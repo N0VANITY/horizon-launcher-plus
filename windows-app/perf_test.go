@@ -26,11 +26,14 @@ func TestLightweightGUIPath(t *testing.T) {
 	src := all.String()
 	for _, forbidden := range []string{
 		"GetCursorPos", "WindowFromPoint", "hoveredBtn", "focusedBtn",
-		`"RedrawWindow"`, "TrackMouseEvent", "wmMouseMove",
+		"TrackMouseEvent", "wmMouseMove",
 	} {
 		if strings.Contains(src, forbidden) {
 			t.Errorf("ścieżka GUI zawiera zakazany mechanizm %q", forbidden)
 		}
+	}
+	if strings.Count(src, `"RedrawWindow"`) != 1 {
+		t.Error("RedrawWindow ma być tylko jednorazowym czyszczeniem duchów przy zmianie sekcji")
 	}
 	for _, required := range []string{
 		"bsOwnerDraw", "cardClassName", "ensureBackgroundCache",
@@ -38,7 +41,7 @@ func TestLightweightGUIPath(t *testing.T) {
 		"wsClipChildren", "wsClipSiblings", "ensureSection", "sectionBuilt",
 		"applyPersonalization", "SetLayeredWindowAttributes",
 		"HORIZON LAUNCHER", "1. Status gotowości", "2. Wybór gry i konto",
-		"3. Widok, konto i gra ze znajomymi", "Personalizacja wyglądu",
+		"3. Widok i gra ze znajomymi", "Personalizacja wyglądu",
 	} {
 		if !strings.Contains(src, required) {
 			t.Errorf("ścieżka GUI nie zawiera %q", required)

@@ -274,9 +274,76 @@ func dedupeCLIInstances(in []CLIInstance) []CLIInstance {
 	return out
 }
 
+// dedupeInstanceCandidates usuwa duplikaty tej samej instancji wykryte
+// przez kilka aliasów folderów/cache. Klucz: ścieżka, potem CLI id/nazwa,
+// a główna instancja Horizon zawsze tylko raz. Preferujemy wpis z
+// folderem, opcjami i rozwiązanym CLI.
+func dedupeInstanceCandidates(in []InstanceCandidate) []InstanceCandidate {
+	var out []InstanceCandidate
+	index := map[string]int{}
+	score := func(c InstanceCandidate) int {
+		n := 0
+		if c.Path != "" {
+			n += 4
+		}
+		if c.HasOptions {
+			n += 2
+		}
+		if c.CLIResolved {
+			n++
+		}
+		if c.CLISelected {
+			n++
+		}
+		return n
+	}
+	for _, c := range in {
+		keys := []string{}
+		if c.Path != "" {
+			keys = append(keys, "path:"+normalizeInstancePath(c.Path))
+		}
+		if c.CLIID != "" {
+			keys = append(keys, "id:"+strings.ToLower(strings.TrimSpace(c.CLIID)))
+		}
+		cliName := strings.ToLower(sanitizeCLIInstanceName(c.CLIName))
+		if cliName != "" {
+			keys = append(keys, "cli:"+cliName)
+		}
+		if c.IsMain || cliName == "horizon" ||
+			strings.EqualFold(c.DisplayName(), fakeMainInstanceName) {
+			keys = append(keys, "main:horizon")
+		}
+		if len(keys) == 0 {
+			keys = append(keys, "name:"+strings.ToLower(c.DisplayName()))
+		}
+		found := -1
+		for _, k := range keys {
+			if i, ok := index[k]; ok {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			found = len(out)
+			out = append(out, c)
+		} else if score(c) > score(out[found]) {
+			keepSelected := out[found].CLISelected || c.CLISelected
+			out[found] = c
+			out[found].CLISelected = keepSelected
+		} else if c.CLISelected {
+			out[found].CLISelected = true
+		}
+		for _, k := range keys {
+			index[k] = found
+		}
+	}
+	return out
+}
+
 // reconcileInstances maps local folders to authoritative CLI entries.
 // Matching order: exact path, exact id/name, main->Horizon, single/single.
 func reconcileInstances(local []InstanceCandidate, cli []CLIInstance) []InstanceCandidate {
+	local = dedupeInstanceCandidates(local)
 	if len(cli) == 0 {
 		return local
 	}
@@ -348,6 +415,7 @@ func reconcileInstances(local []InstanceCandidate, cli []CLIInstance) []Instance
 			Source: "oficjalny launcher (instance list)", IsMain: isMain,
 		})
 	}
+	out = dedupeInstanceCandidates(out)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].IsMain != out[j].IsMain {
 			return out[i].IsMain
@@ -598,6 +666,7 @@ func statusCacheFromSettings(settings LauncherSettings) (
 		accounts = []AccountInfo{{Name: account, Selected: true}}
 		accountKnown = true
 	}
+	instances = dedupeInstanceCandidates(instances)
 	versions = append([]string(nil), settings.CachedVersions...)
 	return instances, cliInstances, accounts, versions, accountKnown
 }
@@ -607,6 +676,7 @@ func statusCacheFromSettings(settings LauncherSettings) (
 func updateStatusCache(settings *LauncherSettings,
 	instances []InstanceCandidate, accounts []AccountInfo,
 	versions []string) bool {
+	instances = dedupeInstanceCandidates(instances)
 	var cached []CachedInstance
 	for _, inst := range instances {
 		if len(cached) >= 50 {

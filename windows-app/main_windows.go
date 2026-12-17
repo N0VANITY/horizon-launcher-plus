@@ -53,12 +53,22 @@ func fillRectColor(hdc uintptr, rc rect, color uintptr) {
 }
 
 func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
-	proc(gdi32, "SetBkMode").Call(hdc, 1) // TRANSPARENT
-	if message == wmCtlColorEdit || message == wmCtlColorListBox {
+	// Read-only EDIT (logi, statusy, raporty) wysyła do rodzica
+	// WM_CTLCOLORSTATIC zamiast WM_CTLCOLOREDIT. Bez rozpoznania go
+	// po klasie dostawał przezroczyste tło etykiet (NULL_BRUSH), więc
+	// przy przewijaniu stary tekst zostawał w miejscu i nakładał się
+	// na nowy — rozmazywanie zgłoszone w 1.4.4.
+	isEdit := message == wmCtlColorEdit ||
+		(message == wmCtlColorStatic && strings.EqualFold(getClassName(hwnd), "Edit"))
+	if isEdit || message == wmCtlColorListBox {
+		// OPAQUE: przezroczyste tło edita zostawiało gwiazdki mgławicy
+		// i duchy poprzednich sekcji wewnątrz pól.
+		proc(gdi32, "SetBkMode").Call(hdc, 2) // OPAQUE
 		proc(gdi32, "SetTextColor").Call(hdc, uintptr(currentPalette.Text))
 		proc(gdi32, "SetBkColor").Call(hdc, uintptr(currentPalette.Input))
 		return brushInput
 	}
+	proc(gdi32, "SetBkMode").Call(hdc, 1) // TRANSPARENT dla etykiet
 	role := colorRoleNormal
 	inSidebar := false
 	if c, ok := ctlFor(hwnd); ok {
@@ -109,6 +119,24 @@ func handleCommand(id, code int) {
 			a.signIn()
 		} else {
 			a.switchSection(secLauncherSettings)
+		}
+		return
+	}
+	if id == idModForce || id == idSetCheckUpd {
+		var hwnd uintptr
+		if id == idModForce {
+			hwnd = a.modForceCheck
+		} else {
+			hwnd = a.setCheckUpd
+		}
+		if hwnd != 0 {
+			checked := sendMessage(hwnd, bmGetCheck, 0, 0) != 0
+			var next uintptr
+			if !checked {
+				next = 1
+			}
+			sendMessage(hwnd, bmSetCheck, next, 0)
+			proc(user32, "InvalidateRect").Call(hwnd, 0, 0)
 		}
 		return
 	}
@@ -330,8 +358,8 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintp
 		// ekranem 1366×768 okno wychodziłoby poza ekran. Layout
 		// skaluje się do ok. 980×675 bez utraty kontrolek.
 		info.MinTrackSize = point{
-			int32(980*float64(dpi)/96 + 0.5),
-			int32(675*float64(dpi)/96 + 0.5),
+			int32(1040*float64(dpi)/96 + 0.5),
+			int32(700*float64(dpi)/96 + 0.5),
 		}
 		return 0
 	case wmEraseBkgnd:
@@ -716,7 +744,7 @@ func main() {
 		diagInfo("start", "ustawienia wczytane (preset=%s, instancja=%s)",
 			settings.Preset, settings.SelectedInstanceCLI)
 	}
-	app = &launcherApp{env: env, home: home, settings: settings,
+	app = &launcherApp{env: env, home: home, settings: settings, dpiScale: uiScale,
 		settingsFile: settingsFile, prevCrash: prevCrash, startedAt: processStartedAt}
 	if diag != nil {
 		app.prevCause = diag.prevCause

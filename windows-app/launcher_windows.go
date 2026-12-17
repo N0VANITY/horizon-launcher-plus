@@ -613,6 +613,8 @@ type launcherApp struct {
 	layoutScale  float64
 	layoutOffX   int32
 	layoutOffY   int32
+	metrics      layoutMetrics
+	dpiScale     float64
 	layoutW      int32
 	layoutH      int32
 	refreshGen   uint64
@@ -699,31 +701,18 @@ type launcherApp struct {
 
 var app *launcherApp
 
-const (
-	designW = 1220
-	designH = 840
-)
-
 // register zapisuje projektowe współrzędne kontrolki podane przy
 // tworzeniu — bez GetWindowRect/ScreenToClient na każdą kontrolkę.
 var nextCtlKind, nextCtlID int
 var nextCtlRaw bool
 
-// register zapisuje współrzędne projektowe. Sekcje inne niż Start są
-// projektowane w starym układzie i przesuwane pod nagłówek 1.4.0
-// (y' = 140 + 0,82y), dzięki czemu wszystkie funkcje mieszczą się
-// pod profilem bez przepisywania każdej sekcji. Start używa raw.
+// register zapisuje współrzędne projektowe siatki 1.4.4 bez żadnej
+// ukrytej transformacji. Start i pozostałe sekcje używają tego samego
+// układu: treść x 236..1180, y 148..768.
 func (a *launcherApp) register(hwnd uintptr, section int, x, y, w, h int32) uintptr {
 	role := pendingFontRoles[hwnd]
-	kind, id, raw := nextCtlKind, nextCtlID, nextCtlRaw
+	kind, id := nextCtlKind, nextCtlID
 	nextCtlKind, nextCtlID, nextCtlRaw = ctlKindNormal, 0, false
-	if section >= 0 && !raw {
-		y = 140 + int32(float64(y)*0.82+0.5)
-		h = int32(float64(h)*0.92 + 0.5)
-		if h < 20 {
-			h = 20
-		}
-	}
 	a.ctls = append(a.ctls, ctl{
 		hwnd: hwnd, section: section, x: x, y: y, w: w, h: h,
 		fontRole: role, kind: kind, id: id,
@@ -733,10 +722,6 @@ func (a *launcherApp) register(hwnd uintptr, section int, x, y, w, h int32) uint
 	}
 	a.ctlByHwnd[hwnd] = len(a.ctls) - 1
 	if isBackgroundCtlKind(kind) {
-		// Karta/ramka/grupa jest tylko tłem. Natychmiast ląduje pod
-		// istniejącą treścią; applyZOrder po budowie sekcji ustawia
-		// ostateczną, deterministyczną kolejność także dla kontrolek
-		// utworzonych później.
 		setWindowZOrder(hwnd, hwndBottom)
 	}
 	return hwnd
@@ -805,6 +790,18 @@ func (a *launcherApp) applyVisibility() {
 		}
 	}
 	a.applyZOrder()
+	// Duchy poprzednich sekcji: samo ShowWindow(SW_HIDE) nie zawsze
+	// odmalowuje kartę/tło pod ukrytą kontrolką przy WS_CLIPCHILDREN.
+	// Jednorazowy RedrawWindow obszaru treści z ERASE+ALLCHILDREN po
+	// przełączeniu sekcji usuwa artefakty bez timera i bez repaintu
+	// przy ruchu myszy.
+	if a.hwnd != 0 && a.layoutW > 0 && a.layoutH > 0 {
+		m := a.metrics
+		rc := rect{m.SidebarW, m.HeaderH, a.layoutW, a.layoutH}
+		proc(user32, "RedrawWindow").Call(a.hwnd,
+			uintptr(unsafe.Pointer(&rc)), 0,
+			0x0001|0x0004|0x0080|0x0100) // INVALIDATE|ERASE|ALLCHILDREN|UPDATENOW
+	}
 }
 
 func (a *launcherApp) trackAlways(hwnd uintptr, x, y, w, h int32) uintptr {
@@ -819,10 +816,10 @@ func (a *launcherApp) setColorRole(hwnd uintptr, role int) {
 	}
 }
 
-// layoutControls skaluje układ projektowy do rozmiaru okna, ale rusza
-// tylko widoczne kontrolki bieżącej sekcji i sidebara. Żadnego
-// RedrawWindow całego okna: MoveWindow z repaintem tylko dla kontrolek,
-// które faktycznie zmieniły prostokąt.
+// layoutControls stosuje responsywną siatkę 1.4.4. Sidebar trzyma się
+// lewej krawędzi, profil prawej, treść ma płynną szerokość z limitem i
+// jest wyśrodkowana w strefie treści. Maksymalizacja nie rozciąga
+// przycisków bez sensu ani nie zostawia letterboxu.
 func (a *launcherApp) layoutControls(clientW, clientH int32) {
 	if a == nil || a.building || clientW <= 0 || clientH <= 0 {
 		return
@@ -840,48 +837,29 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 	if !needsLayout {
 		return
 	}
+	sizeChanged := clientW != a.layoutW || clientH != a.layoutH
 	a.layoutW, a.layoutH = clientW, clientH
-	scaleX := float64(clientW) / designW
-	scaleY := float64(clientH) / designH
-	scale := scaleX
-	if scaleY < scale {
-		scale = scaleY
+	dpi := a.dpiScale
+	if dpi <= 0 {
+		dpi = uiScale
 	}
-	if scale < 0.55 {
-		scale = 0.55
+	m := computeLayoutMetrics(clientW, clientH, dpi, userFontScale)
+	a.metrics = m
+	a.layoutScale = m.FontScale
+	a.layoutOffX = m.ContentX - contentX
+	a.layoutOffY = m.ContentY - contentTop
+	if sizeChanged {
+		invalidateBackgroundCache()
 	}
-	offX := int32((float64(clientW) - designW*scale) / 2)
-	offY := int32((float64(clientH) - designH*scale) / 2)
-	if offX < 0 {
-		offX = 0
-	}
-	if offY < 0 {
-		offY = 0
-	}
-	fontScaleChanged := a.layoutScale == 0 ||
-		scale-a.layoutScale > 0.015 || a.layoutScale-scale > 0.015
-	a.layoutScale = scale
-	a.layoutOffX = offX
-	a.layoutOffY = offY
+	fontScaleChanged := uiScale == 0 ||
+		m.FontScale-uiScale > 0.015 || uiScale-m.FontScale > 0.015
 	if fontScaleChanged {
 		oldFonts := []uintptr{fontNormal, fontBold, fontTitle, fontBig,
 			fontNav, fontSmall, fontEyebrow, fontLogo}
-		uiScale = scale
+		uiScale = m.FontScale
 		createFonts()
-		// Wszystkie istniejące kontrolki, także ukrytych sekcji:
-		// stare uchwyty fontów są zaraz usuwane.
 		for _, c := range a.ctls {
 			sendMessage(c.hwnd, wmSetFont, fontForRole(c.fontRole), 0)
-			if c.kind == ctlKindCombo {
-				sendMessage(c.hwnd, cbSetItemHeight, ^uintptr(0),
-					uintptr(int32(30*scale*userFontScale+0.5)))
-				sendMessage(c.hwnd, cbSetItemHeight, 0,
-					uintptr(int32(28*scale*userFontScale+0.5)))
-			}
-			if c.kind == ctlKindList {
-				sendMessage(c.hwnd, lbSetItemHeight, 0,
-					uintptr(int32(28*scale*userFontScale+0.5)))
-			}
 		}
 		for _, old := range oldFonts {
 			if old != 0 {
@@ -892,18 +870,9 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 	for i := range a.ctls {
 		c := &a.ctls[i]
 		if c.section != -1 && c.section != a.section {
-			continue // ukryte sekcje układamy dopiero przy wejściu
+			continue
 		}
-		x := offX + int32(float64(c.x)*scale+0.5)
-		y := offY + int32(float64(c.y)*scale+0.5)
-		w := int32(float64(c.w)*scale + 0.5)
-		h := int32(float64(c.h)*scale + 0.5)
-		if w < 1 {
-			w = 1
-		}
-		if h < 1 {
-			h = 1
-		}
+		x, y, w, h := a.mapControlRect(c, m)
 		if c.laidOut && c.lastX == x && c.lastY == y && c.lastW == w && c.lastH == h {
 			if fontScaleChanged && c.visible {
 				proc(user32, "InvalidateRect").Call(c.hwnd, 0, 0)
@@ -913,48 +882,84 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 		c.lastX, c.lastY, c.lastW, c.lastH, c.laidOut = x, y, w, h, true
 		windowH := h
 		if c.kind == ctlKindCombo {
-			// Wysokość okna combo obejmuje listę rozwijaną. Projektowe
-			// 36 px to tylko zamknięte pole; MoveWindow na 36 px
-			// przycinał dropdown. Zostawiamy miejsce na listę.
-			windowH = h + int32(244*scale+0.5)
+			windowH = h + round32(244*m.FontScale)
 			sendMessage(c.hwnd, cbSetItemHeight, ^uintptr(0),
-				uintptr(int32(30*scale*userFontScale+0.5)))
+				uintptr(round32(30*m.FontScale)))
 			sendMessage(c.hwnd, cbSetItemHeight, 0,
-				uintptr(int32(28*scale*userFontScale+0.5)))
+				uintptr(round32(28*m.FontScale)))
+			// Długie nazwy instancji/kont mają być czytelne na liście.
+			dropped := w
+			if minDropped := round32(360 * m.FontScale); dropped < minDropped {
+				dropped = minDropped
+			}
+			sendMessage(c.hwnd, 0x0160, uintptr(dropped), 0) // CB_SETDROPPEDWIDTH
 		}
 		if c.kind == ctlKindList {
 			sendMessage(c.hwnd, lbSetItemHeight, 0,
-				uintptr(int32(28*scale*userFontScale+0.5)))
+				uintptr(round32(28*m.FontScale)))
 		}
 		proc(user32, "MoveWindow").Call(c.hwnd,
 			uintptr(x), uintptr(y), uintptr(w), uintptr(windowH), 1)
 	}
-	// MoveWindow potrafi zmienić kolejność Z; po każdym layoucie
-	// przywracamy karty/ramki pod treść.
 	a.applyZOrder()
+	if sizeChanged && a.hwnd != 0 {
+		proc(user32, "InvalidateRect").Call(a.hwnd, 0, 1)
+	}
 }
 
-// designPoint przelicza punkt klienta okna na współrzędne projektowe.
-func (a *launcherApp) designPoint(x, y int32) (int32, int32) {
-	scale := a.layoutScale
-	if scale <= 0 {
-		scale = 1
+// mapControlRect: sekcje mapujemy przez siatkę treści; nagłówek/sidebar
+// kotwiczymy do krawędzi okna, żeby po maksymalizacji profil był przy
+// prawej krawędzi, a status sidebara przy dolnej.
+func (a *launcherApp) mapControlRect(c *ctl, m layoutMetrics) (int32, int32, int32, int32) {
+	fs := m.FontScale
+	if c.section >= 0 {
+		return m.mapContentRect(c.x, c.y, c.w, c.h)
 	}
-	return int32(float64(x-a.layoutOffX) / scale),
-		int32(float64(y-a.layoutOffY) / scale)
+	switch c.kind {
+	case ctlKindProfileName:
+		w := round32(262 * fs)
+		avatar := round32(56 * fs)
+		return m.ClientW - round32(28*fs) - avatar - round32(14*fs) - w,
+			round32(24 * fs), w, round32(56 * fs)
+	case ctlKindAvatar:
+		size := round32(56 * fs)
+		return m.ClientW - round32(28*fs) - size, round32(24 * fs), size, size
+	case ctlKindNav:
+		index := c.id - idNavBase
+		return round32(12 * fs),
+			m.HeaderH + round32(float64(14+index*48)*fs),
+			m.SidebarW - round32(24*fs), round32(44 * fs)
+	}
+	// Logo/podpis u góry, informacje i status przy dole sidebara.
+	if c.y >= 650 {
+		bottom := m.ClientH - round32(18*fs)
+		if c.y >= 740 {
+			return round32(20 * fs), bottom - round32(44*fs),
+				m.SidebarW - round32(40*fs), round32(44 * fs)
+		}
+		return round32(20 * fs), bottom - round32(132*fs),
+			m.SidebarW - round32(40*fs), round32(76 * fs)
+	}
+	return round32(float64(c.x) * fs), round32(float64(c.y) * fs),
+		round32(float64(c.w) * fs), round32(float64(c.h) * fs)
+}
+
+func (a *launcherApp) designPoint(x, y int32) (int32, int32) {
+	m := a.metrics
+	if m.ScaleX <= 0 || m.ScaleY <= 0 {
+		return x, y
+	}
+	return contentX + round32(float64(x-m.ContentX)/m.ScaleX),
+		contentTop + round32(float64(y-m.ContentY)/m.ScaleY)
 }
 
 func (a *launcherApp) scaledRect(x, y, w, h int32) rect {
-	scale := a.layoutScale
-	if scale <= 0 {
-		scale = uiScale
+	m := a.metrics
+	if m.ScaleX <= 0 {
+		m = computeLayoutMetrics(designW, designH, 1, 1)
 	}
-	return rect{
-		Left:   a.layoutOffX + int32(float64(x)*scale+0.5),
-		Top:    a.layoutOffY + int32(float64(y)*scale+0.5),
-		Right:  a.layoutOffX + int32(float64(x+w)*scale+0.5),
-		Bottom: a.layoutOffY + int32(float64(y+h)*scale+0.5),
-	}
+	px, py, pw, ph := m.mapContentRect(x, y, w, h)
+	return rect{px, py, px + pw, py + ph}
 }
 
 func (a *launcherApp) setStatus(text string) { setText(a.statusLabel, text) }
@@ -1068,7 +1073,9 @@ func (a *launcherApp) updateBusyUI() {
 			setText(a.playBtn, "URUCHAMIANIE…")
 			enableWindow(a.playBtn, false)
 		} else if a.busy {
-			setText(a.playBtn, "PRACUJĘ…")
+			// Operacja w tle nie zmienia GRAJ w „PRACUJĘ…”: przycisk
+			// zostaje czytelny, tylko chwilowo nieaktywny.
+			setText(a.playBtn, "GRAJ")
 			enableWindow(a.playBtn, false)
 		} else {
 			setText(a.playBtn, "GRAJ")
@@ -1243,11 +1250,6 @@ func (a *launcherApp) flushSettingsSave() {
 
 // ---------- budowanie kontrolek ----------
 
-const contentX = 236
-const contentW = 944
-const headerH = 134
-const sidebarW = 208
-
 func (a *launcherApp) label(section int, text string, x, y, w, h int32, bold bool) uintptr {
 	nextCtlKind = ctlKindLabel
 	hwnd := createWindowEx(0, "STATIC", text, wsChild|ssOwnerDraw, x, y, w, h, a.hwnd, 0)
@@ -1260,19 +1262,14 @@ func (a *launcherApp) label(section int, text string, x, y, w, h int32, bold boo
 }
 
 func (a *launcherApp) title(section int, text string) {
-	// Jedna duża karta treści pod nagłówkiem — ten sam styl co Start.
-	nextCtlRaw = true
-	card := createWindowEx(0, cardClassName, "", wsChild,
-		contentX-14, 148, contentW+28, 662, a.hwnd, 0)
-	setFont(card, fontBold)
-	nextCtlKind = ctlKindCard
-	a.register(card, section, contentX-14, 148, contentW+28, 662)
-	eyebrow := a.label(section, sectionEyebrows[section], contentX+2, 10, contentW, 18, true)
+	// Bez mega-karty: tytuł sekcji stoi na tle okna, treść zaczyna się
+	// w kartach poniżej. Eyebrow/tytuł mają stałe, równe odstępy i nie
+	// nachodzą na opis sekcji (opis builderzy stawiają na y=206).
+	eyebrow := a.label(section, sectionEyebrows[section], contentX, contentTop, contentW, 16, true)
 	setFont(eyebrow, fontEyebrow)
-	// register() odczytało rolę fontu przed podmianą na eyebrow — popraw ją.
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleEyebrow
 	a.setColorRole(eyebrow, colorRoleAccent)
-	hwnd := a.label(section, text, contentX, 28, contentW, 38, true)
+	hwnd := a.label(section, text, contentX, contentTop+18, contentW, 36, true)
 	setFont(hwnd, fontTitle)
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleTitle
 }
@@ -1346,6 +1343,8 @@ func (a *launcherApp) edit(section int, x, y, w, h int32, multiline, readonly bo
 	}
 	hwnd := createWindowEx(0, "EDIT", "", style, x, y, w, h, a.hwnd, 0)
 	setFont(hwnd, fontNormal)
+	// EM_SETMARGINS: tekst nie dotyka krawędzi pola.
+	sendMessage(hwnd, 0x00D3, 0x0001|0x0002, uintptr(12|(12<<16)))
 	applyDarkControlTheme(hwnd)
 	nextCtlKind = ctlKindEdit
 	nextCtlRaw = raw
@@ -1395,7 +1394,7 @@ func (a *launcherApp) list(section int, x, y, w, h int32, id int) uintptr {
 
 func (a *launcherApp) check(section int, text string, x, y, w int32, id int) uintptr {
 	hwnd := createWindowEx(0, "BUTTON", text,
-		wsChild|wsTabStop|bsAutoCheckbox, x, y, w, 26, a.hwnd, uintptr(id))
+		wsChild|wsTabStop|bsOwnerDraw, x, y, w, 26, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
 	nextCtlKind = ctlKindCheck
 	nextCtlID = id

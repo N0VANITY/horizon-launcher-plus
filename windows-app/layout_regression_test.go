@@ -106,13 +106,13 @@ func TestZOrderVisibilityAndSidebarRegression(t *testing.T) {
 		"func (a *launcherApp) applyVisibility()",
 		"a.applyVisibility()",
 		"ctlKindCombo", "ctlKindEdit", "ctlKindList", "ctlKindCheck",
-		"windowH = h + int32(244*scale+0.5)",
+		"windowH = h + round32(244*m.FontScale)",
 		"idCrashBannerCard",
 		"drawTextVCentered",
 		"dtCalcRect",
 		"focusNextControl",
 		"SystemParametersInfoW",
-		"980*float64(dpi)/96",
+		"1040*float64(dpi)/96",
 	} {
 		if !strings.Contains(all, required) {
 			t.Errorf("brak mechanizmu naprawy 1.4.3: %q", required)
@@ -150,8 +150,8 @@ func TestZOrderVisibilityAndSidebarRegression(t *testing.T) {
 			t.Errorf("brak buildera sekcji %s", builder)
 		}
 	}
-	if launcherVersion != "1.4.3" {
-		t.Fatalf("launcherVersion = %s, chcę 1.4.3", launcherVersion)
+	if launcherVersion != "1.4.4" {
+		t.Fatalf("launcherVersion = %s, chcę 1.4.4", launcherVersion)
 	}
 }
 
@@ -172,5 +172,30 @@ func TestNormalizeSourceLineEndingsCRLF(t *testing.T) {
 	applyIdx := strings.Index(normalized, "a.applyVisibility()")
 	if changedEnd < 0 || applyIdx < changedEnd {
 		t.Fatalf("CRLF nadal psuje wykrywanie applyVisibility: changedEnd=%d applyIdx=%d", changedEnd, applyIdx)
+	}
+}
+
+// Regresja 1.4.4: read-only EDIT (logi) wysyła WM_CTLCOLORSTATIC, nie
+// WM_CTLCOLOREDIT. ctlColor musi rozpoznać go po klasie i dać mu
+// nieprzezroczyste tło, inaczej tekst rozmazuje się przy przewijaniu.
+func TestReadonlyEditOpaqueBackgroundRegression(t *testing.T) {
+	raw, err := os.ReadFile("main_windows.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := normalizeSourceLineEndings(string(raw))
+	for _, required := range []string{
+		`message == wmCtlColorStatic && strings.EqualFold(getClassName(hwnd), "Edit")`,
+		"if isEdit || message == wmCtlColorListBox",
+	} {
+		if !strings.Contains(src, required) {
+			t.Errorf("brak naprawy rozmazywania logów: %q", required)
+		}
+	}
+	// Gałąź nieprzezroczysta musi stać przed przezroczystą dla etykiet.
+	opaque := strings.Index(src, `proc(gdi32, "SetBkMode").Call(hdc, 2)`)
+	transparent := strings.Index(src, `proc(gdi32, "SetBkMode").Call(hdc, 1)`)
+	if opaque < 0 || transparent < 0 || opaque > transparent {
+		t.Errorf("kolejność tła w ctlColor: opaque=%d transparent=%d", opaque, transparent)
 	}
 }
