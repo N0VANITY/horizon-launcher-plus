@@ -222,16 +222,16 @@ func TestHomeStatusIsShortAndPathFree(t *testing.T) {
 		}
 	}
 	loading := formatHomeStatus(homeStatusData{Loading: true})
-	if !strings.Contains(loading, "Ładowanie") {
+	if !strings.Contains(loading, "sprawdzam Horizon w tle") {
 		t.Fatalf("loading = %q", loading)
 	}
 }
 
-func TestVersionIs123(t *testing.T) {
-	if launcherVersion != "1.2.3" {
+func TestVersionIs130(t *testing.T) {
+	if launcherVersion != "1.3.0" {
 		t.Fatalf("launcherVersion = %s", launcherVersion)
 	}
-	if builtinZoomVersion != "1.2.3" {
+	if builtinZoomVersion != "1.3.0" {
 		t.Fatalf("builtinZoomVersion = %s", builtinZoomVersion)
 	}
 }

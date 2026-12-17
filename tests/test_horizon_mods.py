@@ -28,7 +28,7 @@ def make_zip(path: Path, files: dict[str, bytes | str]) -> Path:
 
 def fabric_meta(mod_id="testmod", entrypoints=None, mixins=None):
     meta = {
-        "schemaVersion": 1, "id": mod_id, "version": "1.2.3",
+        "schemaVersion": 1, "id": mod_id, "version": "1.3.0",
         "name": "Test Mod", "description": "Syntetyczny mod testowy",
         "authors": ["Tester"], "license": "MIT",
     }

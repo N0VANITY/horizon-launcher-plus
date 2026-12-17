@@ -320,15 +320,13 @@ func defaultCLIRunner(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	buf := newCappedBuffer(256 << 10)
-	cmd.Stdout = buf
-	cmd.Stderr = buf
+	stdout, stderr := configureCLICommand(cmd)
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
 		err = fmt.Errorf("polecenie przekroczyło limit czasu (5m): %s", strings.Join(args, " "))
 	}
 	diagTimed("cli:"+strings.Join(args, " "), started, err)
-	return buf.String(), err
+	return combineCLIOutput(stdout.String(), stderr.String()), err
 }
 
 // ---------- instalacja jednym przyciskiem ----------

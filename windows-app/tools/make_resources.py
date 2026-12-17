@@ -3,7 +3,7 @@
 #   python3 tools/make_resources.py
 import io, os, struct
 _version_file=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..','VERSION')
-VERSION=open(_version_file,encoding='utf-8').read().strip() if os.path.exists(_version_file) else '1.2.3'
+VERSION=open(_version_file,encoding='utf-8').read().strip() if os.path.exists(_version_file) else '1.3.0'
 FILE_VERSION=VERSION+'.0'
 from PIL import Image, ImageDraw
 

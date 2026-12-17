@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 )
 
-// buildLauncherWindow tworzy sidebar i wszystkie sekcje launchera.
+// buildLauncherWindow tworzy tylko sidebar, status i ekran Start.
+// Pozostałe sekcje powstają leniwie przy pierwszym wejściu, więc na
+// słabym laptopie start nie buduje setek kontrolek. Pierwszy ekran
+// pokazuje ostatni znany status z cache; odświeżanie rusza dopiero
+// z kolejki komunikatów, po pokazaniu okna.
 func buildLauncherWindow(hwnd uintptr) {
 	buildStarted := time.Now()
 	defer func() { diagTimed("start:budowa-okna", buildStarted, nil) }()
@@ -19,82 +22,104 @@ func buildLauncherWindow(hwnd uintptr) {
 	a.building = true
 	defer func() { a.building = false }()
 
-	// Karty grupujące treść każdej sekcji (rysowane w tle okna).
-	a.addCard(secStart, cardX, 88, cardW, 148, true)
-	a.addCard(secStart, cardX, 248, cardW, 164, false)
-	a.addCard(secStart, cardX, 428, cardW, 196, false)
-	a.addCard(secInstall, cardX, 104, cardW, 186, true)
-	a.addCard(secInstall, cardX, 304, cardW, 218, false)
-	a.addCard(secInstall, cardX, 536, cardW, 72, false)
-	a.addCard(secInstances, cardX, 96, cardW, 320, true)
-	a.addCard(secInstances, cardX, 428, cardW, 170, false)
-	a.addCard(secInstances, cardX, 610, cardW, 56, false)
-	a.addCard(secVersions, cardX, 96, cardW, 376, true)
-	a.addCard(secVersions, cardX, 486, cardW, 104, false)
-	a.addCard(secMods, cardX, 82, cardW, 284, true)
-	a.addCard(secMods, cardX, 380, cardW, 84, false)
-	a.addCard(secMods, cardX, 476, cardW, 196, false)
-	a.addCard(secGameSettings, cardX, 84, cardW, 112, true)
-	a.addCard(secGameSettings, cardX, 208, cardW, 72, false)
-	a.addCard(secGameSettings, cardX, 292, cardW, 58, false)
-	a.addCard(secGameSettings, cardX, 362, cardW, 292, false)
-	a.addCard(secServers, cardX, 92, cardW, 414, true)
-	a.addCard(secServers, cardX, 520, cardW, 182, false)
-	a.addCard(secLogs, cardX, 52, cardW, 152, true)
-	a.addCard(secLogs, cardX, 212, cardW, 530, false)
-	a.addCard(secLauncherSettings, cardX, 56, cardW, 292, true)
-	a.addCard(secLauncherSettings, cardX, 362, cardW, 300, false)
+	// Ostatni dobry status od razu, bez CLI/sieci/skanu dysku.
+	a.cli = a.settings.HorizonCLIPath
+	a.instances, a.cliInstances, a.accounts, a.versions, a.accountKnown =
+		statusCacheFromSettings(a.settings)
+	a.startupCheck = a.settings.CheckUpdatesOnStart
 
-	// Sidebar (zawsze widoczny). Znak graficzny rysuje tło okna.
 	logo := createWindowEx(0, "STATIC", "HORIZON", wsChild|wsVisible|ssLeft,
-		76, 22, 132, 32, hwnd, 0)
+		20, 18, 168, 28, hwnd, 0)
 	setFont(logo, fontLogo)
-	a.trackAlways(logo)
+	a.trackAlways(logo, 20, 18, 168, 28)
 	sub := createWindowEx(0, "STATIC", "Launcher Plus "+launcherVersion,
-		wsChild|wsVisible|ssLeft, 77, 56, 132, 20, hwnd, 0)
+		wsChild|wsVisible|ssLeft, 20, 48, 168, 18, hwnd, 0)
 	setFont(sub, fontSmall)
-	a.trackAlways(sub)
+	a.trackAlways(sub, 20, 48, 168, 18)
 	for i, name := range sectionNames {
 		btn := createWindowEx(0, "BUTTON", name,
-			wsChild|wsVisible|wsTabStop|bsOwnerDraw,
-			10, int32(104+i*54), 188, 46, hwnd, uintptr(idNavBase+i))
+			wsChild|wsVisible|wsTabStop|bsPushButton|bsLeft,
+			10, int32(84+i*48), 188, 40, hwnd, uintptr(idNavBase+i))
 		setFont(btn, fontNav)
 		a.navBtns = append(a.navBtns, btn)
-		a.trackAlways(btn)
+		a.trackAlways(btn, 10, int32(84+i*48), 188, 40)
 	}
 	ver := createWindowEx(0, "STATIC",
-		"Silnik i logowanie\nOficjalny Horizon\n\nMody i konwersja\nCache przy instalacji",
-		wsChild|wsVisible|ssLeft, 30, 618, 150, 92, hwnd, 0)
+		"Silnik i logowanie:\noficjalny Horizon\n\nMody i konwersja:\ncache przy instalacji",
+		wsChild|wsVisible|ssLeft, 20, 540, 168, 76, hwnd, 0)
 	setFont(ver, fontSmall)
-	a.trackAlways(ver)
+	a.trackAlways(ver, 20, 540, 168, 76)
 
 	a.statusLabel = createWindowEx(0, "STATIC", "Gotowe.",
-		wsChild|wsVisible|ssLeft, contentX+28, 758, contentW-36, 28, hwnd, 0)
+		wsChild|wsVisible|ssLeft, contentX, 758, contentW, 28, hwnd, 0)
 	setFont(a.statusLabel, fontSmall)
-	a.trackAlways(a.statusLabel)
+	a.trackAlways(a.statusLabel, contentX, 758, contentW, 28)
 
 	buildStartSection(a)
-	buildInstallSection(a)
-	buildInstancesSection(a)
-	buildVersionsSection(a)
-	buildModsSection(a)
-	buildGameSettingsSection(a)
-	buildServersSection(a)
-	buildLogsSection(a)
-	buildLauncherSettingsSection(a)
+	a.sectionBuilt[secStart] = true
 
 	proc(shell32, "DragAcceptFiles").Call(hwnd, 1)
 	a.modsDirty = true
 	a.gameDirty = true
 	a.refreshGate.ttl = 30 * time.Second
-	a.remoteGate.ttl = 30 * time.Second
-	setText(a.homeStatus, crlf(formatHomeStatus(homeStatusData{Loading: true})))
-	a.setStatus("Ładowanie statusu Horizona…")
-	a.refreshAll(true)
+	a.refreshInstanceControls()
+	a.refreshPresetControls()
+	a.refreshAccountVersionControls()
+	a.updateHomeStatus()
+	a.updateBusyUI()
+	a.setStatus("Gotowe — odświeżam status w tle.")
 	a.switchSection(secStart)
-	if a.settings.CheckUpdatesOnStart && a.cli != "" {
-		a.checkUpdates(false)
+	// Dopiero po WM_CREATE/pokazaniu okna: etapowe odświeżanie w tle.
+	a.postToUI(func(string, error) { a.refreshAll(true) })
+}
+
+// ensureSection buduje sekcję przy pierwszym wejściu i wypełnia ją
+// bieżącymi danymi z cache. Kolejne wejścia niczego nie tworzą.
+func (a *launcherApp) ensureSection(section int) {
+	if section < 0 || section >= secCount || a.sectionBuilt[section] {
+		return
 	}
+	started := time.Now()
+	a.building = true
+	switch section {
+	case secInstall:
+		buildInstallSection(a)
+	case secInstances:
+		buildInstancesSection(a)
+	case secVersions:
+		buildVersionsSection(a)
+	case secMods:
+		buildModsSection(a)
+	case secGameSettings:
+		buildGameSettingsSection(a)
+	case secServers:
+		buildServersSection(a)
+	case secLogs:
+		buildLogsSection(a)
+	case secLauncherSettings:
+		buildLauncherSettingsSection(a)
+	default:
+		buildStartSection(a)
+	}
+	a.building = false
+	a.sectionBuilt[section] = true
+	switch section {
+	case secInstall:
+		a.updateHomeStatus()
+	case secInstances:
+		a.refreshInstanceControls()
+	case secVersions:
+		a.refreshAccountVersionControls()
+	case secMods:
+		a.renderModsAndPacks()
+	case secGameSettings:
+		a.refreshPresetControls()
+		a.renderGameSettings()
+	case secLauncherSettings:
+		a.refreshSettingsControls()
+		a.refreshPresetControls()
+	}
+	diagTimed("ui:budowa-sekcji:"+sectionPlainNames[section], started, nil)
 }
 
 func buildStartSection(a *launcherApp) {
@@ -335,6 +360,9 @@ func buildLogsSection(a *launcherApp) {
 
 // refreshOwnLog pokazuje ostatnie wpisy logu tego launchera (odczyt w tle).
 func (a *launcherApp) refreshOwnLog() {
+	if a.logEdit == 0 {
+		return
+	}
 	guardGo("logi:podglad", func() {
 		text := diagTailLines(200)
 		a.postToUI(func(string, error) {
@@ -420,18 +448,6 @@ func buildLauncherSettingsSection(a *launcherApp) {
 
 // ---------- odświeżanie stanu (asynchroniczne, z cache) ----------
 
-type refreshSnapshot struct {
-	home         string
-	cli          string
-	instances    []InstanceCandidate
-	cliInstances []CLIInstance
-	accounts     []AccountInfo
-	versions     []string
-	accountKnown bool
-	remoteKnown  bool
-	scan         instanceScan
-}
-
 func pickInstance(instances []InstanceCandidate, settings LauncherSettings) (InstanceCandidate, bool) {
 	for _, inst := range instances {
 		if inst.Path != "" && sameInstancePath(inst.Path, settings.SelectedInstancePath) {
@@ -460,26 +476,27 @@ func pickInstance(instances []InstanceCandidate, settings LauncherSettings) (Ins
 	return InstanceCandidate{}, false
 }
 
-// refreshAll never blocks the UI thread: folder discovery, the three CLI
-// status calls (instance/account/versions, in parallel) and the selected
-// instance scan all run in a goroutine. Repeated requests coalesce.
+// refreshAll odświeża status sekwencyjnie i etapami, nigdy równolegle:
+// lokalne wykrywanie -> instancje z CLI -> konto -> wersje. Każdy etap
+// publikuje wynik od razu, więc wiszące konto/wersje nie blokują
+// instancji. Błąd etapu zachowuje ostatni dobry status. Skan instancji
+// (mody/paczki) nie należy do odświeżania statusu — rusza dopiero przy
+// wejściu w Mody/Ustawienia gry.
 func (a *launcherApp) refreshAll(fetchRemote bool) {
 	if a.refreshGate.ttl == 0 {
 		a.refreshGate.ttl = 30 * time.Second
-		a.remoteGate.ttl = 30 * time.Second
 	}
-	// Explicit refreshes always run (they follow user actions), but never
-	// overlap: a request during an in-flight refresh becomes one follow-up.
 	if !a.refreshGate.begin(time.Now(), fetchRemote, true) {
 		diagInfo("odswiezanie", "połączono z trwającym odświeżaniem (coalescing)")
-		a.setStatus("Ładowanie statusu Horizona…")
 		return
 	}
-	diagInfo("odswiezanie", "start (pełne=%v)", fetchRemote)
+	a.refreshGen++
+	gen := a.refreshGen
+	diagInfo("odswiezanie", "start etapowy (pełne=%v, generacja=%d)", fetchRemote, gen)
 	refreshStarted := time.Now()
 	a.loading = true
 	a.updateBusyUI()
-	a.setStatus("Ładowanie statusu Horizona…")
+	a.setStatus("Odświeżam status w tle…")
 	a.updateHomeStatus()
 
 	settings := a.settings
@@ -488,130 +505,204 @@ func (a *launcherApp) refreshAll(fetchRemote bool) {
 	accountKnown := a.accountKnown
 	guardGo("odswiezanie", func() {
 		defer diagTimed("odswiezanie", refreshStarted, nil)
-		snap := refreshSnapshot{accountKnown: accountKnown}
 		home, _ := os.UserHomeDir()
-		snap.home = home
 		cli := knownCLI
 		if settings.HorizonCLIPath != "" {
 			if _, err := os.Stat(settings.HorizonCLIPath); err == nil {
 				cli = settings.HorizonCLIPath
+			} else if cli == settings.HorizonCLIPath {
+				cli = ""
 			}
 		}
 		if cli == "" {
 			cli = findHorizonCLI(env, nil)
 		}
-		snap.cli = cli
 		local := discoverInstances(env, home)
+		diagInfo("odswiezanie", "etap lokalny: cli=%v instancji=%d", cli != "", len(local))
+		a.postToUI(func(string, error) {
+			a.applyLocalStage(gen, home, cli, local)
+		})
+		if cli == "" {
+			a.postToUI(func(string, error) { a.finishRefresh(gen, false) })
+			return
+		}
+		partial := false
 
-		if cli != "" {
-			var wg sync.WaitGroup
-			var cliInstances []CLIInstance
-			var accounts []AccountInfo
-			var versions []string
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() { _ = recover() }()
-				res := runHorizonCLI(cli, 30*time.Second,
-					horizonCLIArgs("instance-list", nil)...)
-				cliInstances = parseCLIInstances(res.Output)
-				if len(cliInstances) == 0 && res.Err != nil {
-					// Older builds may not support --json for this command.
-					res = runHorizonCLI(cli, 30*time.Second, "instance", "list")
-					cliInstances = parseCLIInstances(res.Output)
-				}
-			}()
-			if fetchRemote || !accountKnown {
-				wg.Add(2)
-				go func() {
-					defer wg.Done()
-					defer func() { _ = recover() }()
-					res := runHorizonCLI(cli, 45*time.Second,
-						horizonCLIArgs("account-list", nil)...)
-					accounts = parseAccounts(res.Output)
-				}()
-				go func() {
-					defer wg.Done()
-					defer func() { _ = recover() }()
-					res := runHorizonCLI(cli, 45*time.Second,
-						horizonCLIArgs("versions-installed", nil)...)
-					versions = parseVersions(res.Output)
-				}()
-				snap.remoteKnown = true
-				snap.accountKnown = true
+		// Etap 1: prawdziwe instancje z oficjalnego CLI.
+		res := runHorizonCLI(cli, 12*time.Second,
+			horizonCLIArgs("instance-list", nil)...)
+		cliInstances := parseCLIInstances(res.Output)
+		success := res.Err == nil || len(cliInstances) > 0
+		if !success && needsInstanceListFallback(res.Output) {
+			res = runHorizonCLI(cli, 8*time.Second, "instance", "list")
+			cliInstances = parseCLIInstances(res.Output)
+			success = res.Err == nil || len(cliInstances) > 0
+		}
+		if !success {
+			partial = true
+		}
+		a.postToUI(func(string, error) {
+			a.applyCLIInstancesStage(gen, cliInstances, success)
+		})
+
+		// Etap 2: konto (niezależnie od wersji).
+		if fetchRemote || !accountKnown {
+			res = runHorizonCLI(cli, 12*time.Second,
+				horizonCLIArgs("account-list", nil)...)
+			accounts := parseAccounts(res.Output)
+			success = res.Err == nil
+			if !success {
+				partial = true
 			}
-			wg.Wait()
-			snap.cliInstances = cliInstances
-			snap.accounts = accounts
-			snap.versions = versions
-			local = reconcileInstances(local, cliInstances)
+			a.postToUI(func(string, error) {
+				a.applyAccountStage(gen, accounts, success)
+			})
 		}
-		snap.instances = local
-		if inst, ok := pickInstance(local, settings); ok {
-			scanStarted := time.Now()
-			snap.scan = scanInstance(inst)
-			diagTimed("skan-instancji", scanStarted, nil)
+
+		// Etap 3: zainstalowane wersje.
+		if fetchRemote || !accountKnown {
+			res = runHorizonCLI(cli, 12*time.Second,
+				horizonCLIArgs("versions-installed", nil)...)
+			versions := parseVersions(res.Output)
+			success = res.Err == nil
+			if !success {
+				partial = true
+			}
+			a.postToUI(func(string, error) {
+				a.applyVersionsStage(gen, versions, success)
+			})
 		}
-		diagInfo("odswiezanie",
-			"wykryto: cli=%v instancji=%d (CLI: %d) kont=%d wersji=%d",
-			cli != "", len(local), len(snap.cliInstances),
-			len(snap.accounts), len(snap.versions))
-		a.postToUI(func(string, error) { a.applyRefresh(snap, fetchRemote) })
+		a.postToUI(func(string, error) { a.finishRefresh(gen, partial) })
 	}, func(err error) {
 		a.postToUI(func(string, error) {
+			if !refreshResultCurrent(gen, a.refreshGen) {
+				return
+			}
 			a.loading = false
 			a.updateBusyUI()
 			a.setStatus("Błąd odświeżania: " + err.Error())
-			a.refreshGate.finish(time.Now())
+			if again, full := a.refreshGate.finish(time.Now()); again {
+				a.refreshAll(full)
+			}
 		})
 	})
 }
 
-func (a *launcherApp) applyRefresh(snap refreshSnapshot, fetchRemote bool) {
-	a.home = snap.home
-	a.cli = snap.cli
-	a.instances = snap.instances
-	if len(snap.cliInstances) > 0 {
-		a.cliInstances = snap.cliInstances
+// needsInstanceListFallback: starsze buildy mogą nie znać --json dla
+// instance list. Drugie wywołanie tylko wtedy, gdy wyjście na to
+// wskazuje — nie po każdym timeoucie na słabym komputerze.
+func needsInstanceListFallback(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "--json") ||
+		strings.Contains(lower, "unknown") ||
+		strings.Contains(lower, "unexpected") ||
+		strings.Contains(lower, "unrecognized")
+}
+
+func (a *launcherApp) applyLocalStage(gen uint64, home, cli string,
+	local []InstanceCandidate) {
+	if !refreshResultCurrent(gen, a.refreshGen) {
+		return
 	}
-	if snap.remoteKnown {
-		a.accounts = snap.accounts
-		a.versions = snap.versions
+	a.home = home
+	a.cli = cli
+	if len(local) > 0 {
+		a.instances = reconcileInstances(local, a.cliInstances)
+	}
+	// Pusty wynik lokalny nie kasuje cache — rozstrzygnie etap CLI.
+	a.syncSelectedInstance()
+	a.refreshInstanceControls()
+	a.updateHomeStatus()
+}
+
+func (a *launcherApp) applyCLIInstancesStage(gen uint64,
+	cliInstances []CLIInstance, success bool) {
+	if !refreshResultCurrent(gen, a.refreshGen) {
+		return
+	}
+	a.cliInstances = preserveLastGood(a.cliInstances, cliInstances, success)
+	if success && len(cliInstances) > 0 {
+		a.instances = reconcileInstances(a.instances, cliInstances)
+	}
+	a.syncSelectedInstance()
+	a.refreshInstanceControls()
+	a.updateHomeStatus()
+}
+
+func (a *launcherApp) applyAccountStage(gen uint64,
+	accounts []AccountInfo, success bool) {
+	if !refreshResultCurrent(gen, a.refreshGen) {
+		return
+	}
+	a.accounts = preserveLastGood(a.accounts, accounts, success)
+	if success {
 		a.accountKnown = true
 	}
-	if a.scanCache == nil {
-		a.scanCache = map[string]instanceScan{}
+	a.refreshAccountVersionControls()
+	a.updateHomeStatus()
+	a.persistStatusCache()
+}
+
+func (a *launcherApp) applyVersionsStage(gen uint64,
+	versions []string, success bool) {
+	if !refreshResultCurrent(gen, a.refreshGen) {
+		return
 	}
-	if snap.scan.Known {
-		a.scanCache[normalizeInstancePath(snap.scan.Path)] = snap.scan
-		a.homeScan = snap.scan
+	a.versions = preserveLastGood(a.versions, versions, success)
+	a.refreshAccountVersionControls()
+	a.persistStatusCache()
+}
+
+func (a *launcherApp) finishRefresh(gen uint64, partial bool) {
+	if !refreshResultCurrent(gen, a.refreshGen) {
+		return
 	}
-	if inst, ok := a.selectedInstance(); ok {
+	a.loading = false
+	a.modsDirty = true
+	a.gameDirty = true
+	a.updateBusyUI()
+	a.updateHomeStatus()
+	a.persistStatusCache()
+	if partial {
+		a.setStatus("Status częściowy — pokazuję ostatnie znane dane.")
+	} else {
+		a.setStatus("Gotowe.")
+	}
+	if again, full := a.refreshGate.finish(time.Now()); again {
+		a.refreshAll(full)
+		return
+	}
+	if a.section == secMods || a.section == secGameSettings {
+		a.requestScan()
+	}
+	// Sprawdzanie aktualizacji dopiero po statusie, nigdy równolegle
+	// z zapytaniami CLI o instancje/konto/wersje.
+	if a.startupCheck && a.cli != "" {
+		a.startupCheck = false
+		a.checkUpdates(false)
+	}
+}
+
+// syncSelectedInstance aktualizuje wybraną instancję tylko przy zmianie.
+func (a *launcherApp) syncSelectedInstance() {
+	inst, ok := a.selectedInstance()
+	if !ok {
+		return
+	}
+	if a.settings.SelectedInstancePath != inst.Path ||
+		a.settings.SelectedInstanceName != inst.DisplayName() ||
+		a.settings.SelectedInstanceCLI != inst.CLIArgName() {
 		a.settings.SelectedInstancePath = inst.Path
 		a.settings.SelectedInstanceName = inst.DisplayName()
 		a.settings.SelectedInstanceCLI = inst.CLIArgName()
 		a.saveSettings()
 	}
-	a.modsDirty = true
-	a.gameDirty = true
-	a.refreshInstanceControls()
-	a.refreshPresetControls()
-	a.refreshSettingsControls()
-	a.refreshAccountVersionControls()
-	if a.section == secMods {
-		a.renderModsAndPacks()
+}
+
+func (a *launcherApp) persistStatusCache() {
+	if updateStatusCache(&a.settings, a.instances, a.accounts, a.versions) {
+		a.saveSettings()
 	}
-	if a.section == secGameSettings {
-		a.renderGameSettings()
-	}
-	a.updateHomeStatus()
-	a.loading = false
-	a.updateBusyUI()
-	a.setStatus("Gotowe.")
-	if again, full := a.refreshGate.finish(time.Now()); again {
-		a.refreshAll(full)
-	}
-	_ = fetchRemote
 }
 
 func (a *launcherApp) cachedScan() (instanceScan, bool) {
@@ -676,8 +767,8 @@ func (a *launcherApp) refreshInstanceControls() {
 	current, hasCurrent := a.selectedInstance()
 	for i, inst := range a.instances {
 		labels = append(labels, inst.Label())
-		if hasCurrent && sameInstancePath(inst.Path, current.Path) &&
-			inst.CLIArgName() == current.CLIArgName() {
+		if hasCurrent && inst.CLIArgName() == current.CLIArgName() &&
+			(inst.Path == current.Path || sameInstancePath(inst.Path, current.Path)) {
 			selected = i
 		}
 	}
@@ -686,7 +777,7 @@ func (a *launcherApp) refreshInstanceControls() {
 	}
 	fillCombo(a.homeInstanceCombo, labels, selected)
 	fillList(a.instList, labels)
-	if len(a.instances) > 0 {
+	if len(a.instances) > 0 && a.instList != 0 {
 		sendMessage(a.instList, lbSetCurSel, uintptr(selected), 0)
 		inst := a.instances[selected]
 		detail := "Ładowanie szczegółów instancji…"
@@ -727,12 +818,16 @@ func (a *launcherApp) refreshSettingsControls() {
 	if a.settings.WhilePlaying == "minimize" {
 		whileSel = 1
 	}
-	sendMessage(a.setWhileCombo, cbSetCurSel, uintptr(whileSel), 0)
+	if a.setWhileCombo != 0 {
+		sendMessage(a.setWhileCombo, cbSetCurSel, uintptr(whileSel), 0)
+	}
 	check := uintptr(0)
 	if a.settings.CheckUpdatesOnStart {
 		check = 1
 	}
-	sendMessage(a.setCheckUpd, bmSetCheck, check, 0)
+	if a.setCheckUpd != 0 {
+		sendMessage(a.setCheckUpd, bmSetCheck, check, 0)
+	}
 	if a.settings.LastPlayed != "" {
 		setText(a.lastPlayed, "Ostatnie uruchomienie: "+a.settings.LastPlayed)
 	}
@@ -787,83 +882,15 @@ func (a *launcherApp) updateHomeStatus() {
 	setText(a.installStatus, crlf(diag.String()))
 }
 
-// fetchAccountsAndVersions refreshes account/versions/instances in
-// parallel in the background, coalesced and cached for 30 s.
+// fetchAccountsAndVersions odświeża status etapowo (instancje, konto,
+// wersje sekwencyjnie) — bez równoległych procesów CLI.
 func (a *launcherApp) fetchAccountsAndVersions() {
-	a.fetchRemote(true)
+	a.refreshAll(true)
 }
 
 func (a *launcherApp) fetchRemote(force bool) {
-	if a.cli == "" {
-		return
-	}
-	if a.remoteGate.ttl == 0 {
-		a.remoteGate.ttl = 30 * time.Second
-	}
-	if !a.remoteGate.begin(time.Now(), true, force) {
-		diagInfo("odswiezanie-konta", "cache/coalescing — pominięto (force=%v)", force)
-		return
-	}
-	remoteStarted := time.Now()
-	cli := a.cli
-	settings := a.settings
-	local := append([]InstanceCandidate(nil), a.instances...)
-	a.setStatus("Ładowanie statusu konta…")
-	guardGo("odswiezanie-konta", func() {
-		defer diagTimed("odswiezanie-konta", remoteStarted, nil)
-		var wg sync.WaitGroup
-		var accounts []AccountInfo
-		var versions []string
-		var cliInstances []CLIInstance
-		wg.Add(3)
-		go func() {
-			defer wg.Done()
-			defer func() { _ = recover() }()
-			res := runHorizonCLI(cli, 45*time.Second, horizonCLIArgs("account-list", nil)...)
-			accounts = parseAccounts(res.Output)
-		}()
-		go func() {
-			defer wg.Done()
-			defer func() { _ = recover() }()
-			res := runHorizonCLI(cli, 45*time.Second, horizonCLIArgs("versions-installed", nil)...)
-			versions = parseVersions(res.Output)
-		}()
-		go func() {
-			defer wg.Done()
-			defer func() { _ = recover() }()
-			res := runHorizonCLI(cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
-			cliInstances = parseCLIInstances(res.Output)
-			if len(cliInstances) == 0 && res.Err != nil {
-				res = runHorizonCLI(cli, 30*time.Second, "instance", "list")
-				cliInstances = parseCLIInstances(res.Output)
-			}
-		}()
-		wg.Wait()
-		a.postToUI(func(string, error) {
-			a.accounts = accounts
-			a.versions = versions
-			a.accountKnown = true
-			if len(cliInstances) > 0 {
-				a.cliInstances = cliInstances
-				a.instances = reconcileInstances(local, cliInstances)
-				if inst, ok := pickInstance(a.instances, settings); ok {
-					a.settings.SelectedInstancePath = inst.Path
-					a.settings.SelectedInstanceName = inst.DisplayName()
-					a.settings.SelectedInstanceCLI = inst.CLIArgName()
-					a.saveSettings()
-				}
-				a.refreshInstanceControls()
-			}
-			a.refreshAccountVersionControls()
-			a.updateHomeStatus()
-			a.setStatus("Status odświeżony.")
-			if again, _ := a.remoteGate.finish(time.Now()); again {
-				a.fetchRemote(true)
-			}
-		})
-	}, func(err error) {
-		a.postToUI(func(string, error) { a.remoteGate.finish(time.Now()) })
-	})
+	_ = force
+	a.refreshAll(true)
 }
 
 func (a *launcherApp) refreshAccountVersionControls() {
@@ -897,6 +924,9 @@ func (a *launcherApp) refreshAccountVersionControls() {
 		}
 	}
 	fillCombo(a.homeVersionCombo, verLabels, verSel)
+	if len(a.versions) == 0 {
+		fillList(a.verList, []string{"(brak znanych buildów — odśwież)"})
+	}
 	if len(a.versions) > 0 {
 		fillList(a.verList, a.versions)
 		setText(a.verInfo, crlf("Zainstalowane buildy:\n"+strings.Join(a.versions, "\n")+

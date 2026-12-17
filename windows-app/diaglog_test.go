@@ -12,12 +12,10 @@ import (
 // Regresja 1.2.3: log ma istnieć, rotować się i nie rosnąć bez końca.
 func TestDiagLogRotationAndLimit(t *testing.T) {
 	dir := t.TempDir()
-	l, prev := diagInit(dir)
+	l, prev := diagInitLimits(dir, 4096, 3)
 	if prev {
 		t.Fatal("świeży katalog nie powinien zgłaszać awarii")
 	}
-	l.maxBytes = 4096
-	l.keep = 3
 	for i := 0; i < 300; i++ {
 		l.log("INFO", "test", "wpis numer "+strings.Repeat("x", 40))
 	}

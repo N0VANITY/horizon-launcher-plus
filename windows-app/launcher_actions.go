@@ -233,10 +233,10 @@ func (a *launcherApp) playInBackground(req playRequest) {
 	diagInfo("graj", "etap 1/4: weryfikacja instancji w oficjalnym CLI")
 	// 1) Authoritative instance list — never send a GUI label to the CLI.
 	inst := req.inst
-	res := runHorizonCLI(req.cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
+	res := runHorizonCLI(req.cli, 15*time.Second, horizonCLIArgs("instance-list", nil)...)
 	cliInstances := parseCLIInstances(res.Output)
-	if len(cliInstances) == 0 && res.Err != nil {
-		res = runHorizonCLI(req.cli, 30*time.Second, "instance", "list")
+	if len(cliInstances) == 0 && res.Err != nil && needsInstanceListFallback(res.Output) {
+		res = runHorizonCLI(req.cli, 8*time.Second, "instance", "list")
 		cliInstances = parseCLIInstances(res.Output)
 	}
 	if len(cliInstances) > 0 {
@@ -348,9 +348,7 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 	diagSetOp("graj:start-procesu")
 	playProcStarted := time.Now()
 	cmd := exec.Command(req.cli, args...)
-	buf := newCappedBuffer(256 << 10)
-	cmd.Stdout = buf
-	cmd.Stderr = buf
+	stdout, stderr := configureCLICommand(cmd)
 	err := cmd.Start()
 	if err == nil && cmd.Process != nil {
 		diagInfo("graj", "proces oficjalnego launchera uruchomiony (pid=%d) po %s",
@@ -358,13 +356,13 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 		err = cmd.Wait()
 	}
 	diagTimed("graj:proces-launchera", playProcStarted, err)
-	output := strings.TrimSpace(buf.String())
+	output := combineCLIOutput(stdout.String(), stderr.String())
 	if output != "" {
 		diagInfo("graj", "wyjście oficjalnego launchera: %s", truncateForLog(output, 2000))
 	}
 	if err != nil && isNoInstanceError(output) {
 		if len(cliInstances) == 0 {
-			res := runHorizonCLI(req.cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
+			res := runHorizonCLI(req.cli, 15*time.Second, horizonCLIArgs("instance-list", nil)...)
 			cliInstances = parseCLIInstances(res.Output)
 		}
 		a.playFailed("Gra nie wystartowała",
@@ -534,7 +532,7 @@ func (a *launcherApp) checkUpdates(announce bool) {
 		a.setStatus("Sprawdzam aktualizacje Horizona…")
 	}
 	guardGo("aktualizacje", func() {
-		res := runHorizonCLI(cli, 2*time.Minute, horizonCLIArgs("update-check", nil)...)
+		res := runHorizonCLI(cli, time.Minute, horizonCLIArgs("update-check", nil)...)
 		a.postToUI(func(string, error) {
 			a.updateCheck = false
 			if res.Err != nil {
@@ -1270,35 +1268,53 @@ func (a *launcherApp) gameSettingsAction(id int) {
 
 // ---------- Serwery ----------
 
+// refreshServers pobiera listy sekwencyjnie w tle, z cache 30 s i bez
+// blokowania GRAJ (nie używa busy/runAsync). Błąd zachowuje stare listy.
 func (a *launcherApp) refreshServers(announce bool) {
+	if a.srvList == 0 {
+		return
+	}
 	inst, _ := a.selectedInstance()
-	if a.cli != "" {
-		cli := a.cli
-		a.runAsync("Pobieram listy serwerów…", func() (string, error) {
-			mp := runHorizonCLI(cli, time.Minute, horizonCLIArgs("multiplayer-list",
-				map[string]string{"instance": inst.CLIArgName()})...)
-			hosted := runHorizonCLI(cli, time.Minute, horizonCLIArgs("servers-list", nil)...)
-			return mp.Output + "\x00" + hosted.Output, nil
-		}, func(msg string, err error) {
-			parts := strings.SplitN(msg, "\x00", 2)
-			if len(parts) == 2 {
-				names := parseNameList(parts[0])
+	if a.cli == "" {
+		a.servers = a.settings.LocalServers
+		a.hosted = nil
+		a.fillServerLists()
+		return
+	}
+	if a.serversGate.ttl == 0 {
+		a.serversGate.ttl = 30 * time.Second
+	}
+	if !a.serversGate.begin(time.Now(), false, announce) {
+		a.fillServerLists()
+		return
+	}
+	cli := a.cli
+	instName := inst.CLIArgName()
+	guardGo("serwery:lista", func() {
+		mp := runHorizonCLI(cli, 20*time.Second, horizonCLIArgs("multiplayer-list",
+			map[string]string{"instance": instName})...)
+		hosted := runHorizonCLI(cli, 20*time.Second, horizonCLIArgs("servers-list", nil)...)
+		a.postToUI(func(string, error) {
+			if mp.Err == nil {
 				a.servers = nil
-				for _, line := range names {
+				for _, line := range parseNameList(mp.Output) {
 					a.servers = append(a.servers, Server{Name: line, Address: line})
 				}
-				a.hosted = parseNameList(parts[1])
+			}
+			if hosted.Err == nil {
+				a.hosted = parseNameList(hosted.Output)
 			}
 			a.fillServerLists()
 			if announce {
 				a.setStatus("Odświeżono listy serwerów.")
 			}
+			if again, _ := a.serversGate.finish(time.Now()); again {
+				a.refreshServers(announce)
+			}
 		})
-		return
-	}
-	a.servers = a.settings.LocalServers
-	a.hosted = nil
-	a.fillServerLists()
+	}, func(err error) {
+		a.postToUI(func(string, error) { a.serversGate.finish(time.Now()) })
+	})
 }
 
 func (a *launcherApp) fillServerLists() {
@@ -1443,14 +1459,19 @@ func (a *launcherApp) logsAction(id int) {
 		a.refreshOwnLog()
 		a.setStatus("Log tego launchera (ostatnie 200 wpisów).")
 	case idLogReportCopy:
-		report := buildDiagnosticReport(a.diagnosticStatus())
-		setText(a.logEdit, crlf(report))
-		if copyToClipboard(report) {
-			a.setStatus("Skopiowano raport diagnostyczny — wklej go w czacie.")
-			diagInfo("raport", "raport skopiowany do schowka (%d znaków)", len(report))
-		} else {
-			a.setStatus("Nie udało się skopiować raportu — użyj „Zapisz raport”.")
-		}
+		status := a.diagnosticStatus()
+		guardGo("raport:budowa", func() {
+			report := buildDiagnosticReport(status)
+			a.postToUI(func(string, error) {
+				setText(a.logEdit, crlf(report))
+				if copyToClipboard(report) {
+					a.setStatus("Skopiowano raport diagnostyczny — wklej go w czacie.")
+					diagInfo("raport", "raport skopiowany do schowka (%d znaków)", len(report))
+				} else {
+					a.setStatus("Nie udało się skopiować raportu — użyj „Zapisz raport”.")
+				}
+			})
+		}, nil)
 	case idLogReportSave:
 		status := a.diagnosticStatus()
 		a.runAsync("Zapisuję raport diagnostyczny…", func() (string, error) {
@@ -1564,13 +1585,17 @@ func (a *launcherApp) showLocalLog(path string) {
 		setText(a.logEdit, "Nie znaleziono pliku logu.")
 		return
 	}
-	text, err := tailFile(path, 400)
-	if err != nil {
-		setText(a.logEdit, crlf("Nie udało się odczytać logu "+path+": "+err.Error()))
-		return
-	}
-	setText(a.logEdit, crlf(text))
-	a.setStatus("Log: " + path)
+	guardGo("logi:odczyt", func() {
+		text, err := tailFile(path, 400)
+		a.postToUI(func(string, error) {
+			if err != nil {
+				setText(a.logEdit, crlf("Nie udało się odczytać logu "+path+": "+err.Error()))
+				return
+			}
+			setText(a.logEdit, crlf(text))
+			a.setStatus("Log: " + path)
+		})
+	}, nil)
 }
 
 // ---------- Ustawienia launchera ----------

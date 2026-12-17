@@ -41,7 +41,7 @@ var builtinZoomFS embed.FS
 
 const (
 	builtinZoomModID      = "horizon_plus_zoom"
-	builtinZoomVersion    = "1.2.3"
+	builtinZoomVersion    = "1.3.0"
 	builtinZoomKeyLabel   = "C"
 	builtinZoomStart      = 4.0
 	builtinZoomMin        = 1.25

@@ -1,11 +1,11 @@
 package main
 
-// Trwały log diagnostyczny launchera (od 1.2.3).
+// Trwały log diagnostyczny launchera (od 1.2.3, odciążony w 1.3.0).
 //
 // Cel: po kolejnym „wywaleniu” ma być wiadomo dokładnie, na którym etapie
 // i dlaczego. Log ląduje w %APPDATA%\HorizonLauncherPlus\logs\launcher.log,
-// jest rotowany, zapisywany asynchronicznie (UI nigdy nie czeka na dysk poza
-// błędami krytycznymi) i maskuje sekrety. Marker sesji pozwala wykryć
+// jest rotowany, zapisywany asynchronicznie (UI nigdy nie czeka na dysk)
+// i maskuje sekrety. Marker sesji pozwala wykryć
 // poprzednie nieprawidłowe zamknięcie.
 
 import (
@@ -26,9 +26,9 @@ import (
 const (
 	diagLogFileName    = "launcher.log"
 	diagMarkerFileName = "session.running"
-	diagLogMaxBytes    = 2 << 20 // 2 MiB na plik
+	diagLogMaxBytes    = 1 << 20 // 1 MiB na plik
 	diagLogKeepFiles   = 3       // launcher.log + .1 + .2
-	diagQueueSize      = 512
+	diagQueueSize      = 128
 	diagTailMaxBytes   = 512 << 10
 )
 
@@ -137,11 +137,16 @@ func diagLogsDir(dataDir string) string {
 // poprzednia sesja zakończyła się nieprawidłowo (marker bez czystego
 // zamknięcia). Błąd otwarcia logu nie może blokować startu launchera.
 func diagInit(dataDir string, redactPrefixes ...string) (*diagLogger, bool) {
+	return diagInitLimits(dataDir, diagLogMaxBytes, diagLogKeepFiles, redactPrefixes...)
+}
+
+func diagInitLimits(dataDir string, maxBytes int64, keep int,
+	redactPrefixes ...string) (*diagLogger, bool) {
 	dir := diagLogsDir(dataDir)
 	l := &diagLogger{
 		dir: dir, path: filepath.Join(dir, diagLogFileName),
 		markerPath: filepath.Join(dir, diagMarkerFileName),
-		maxBytes:   diagLogMaxBytes, keep: diagLogKeepFiles,
+		maxBytes:   maxBytes, keep: keep,
 		queue: make(chan diagEntry, diagQueueSize), done: make(chan struct{}),
 		startedAt: time.Now(),
 	}
@@ -192,13 +197,13 @@ func (l *diagLogger) writer() {
 			return
 		}
 		file = f
-		w = bufio.NewWriterSize(f, 32<<10)
+		w = bufio.NewWriterSize(f, 8<<10)
 		if info, err := f.Stat(); err == nil {
 			size = info.Size()
 		}
 	}
 	open()
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	flush := func(syncFile bool) {
 		if w != nil {
@@ -281,8 +286,11 @@ func (l *diagLogger) writer() {
 	}
 }
 
-// log zapisuje wpis asynchronicznie. Błędy (ERROR/CRITICAL) czekają na
-// faktyczny zapis z fsync, żeby ostatni wpis przed awarią nie zginął.
+// log zapisuje wpis asynchronicznie i nigdy nie blokuje wywołującego —
+// także dla ERROR/CRITICAL i także z wątku UI. Wcześniejszy fsync z ack
+// potrafił przycinać okno na wolnym dysku. Przy pełnej kolejce wpis jest
+// porzucany i liczony; flush/close nadal domykają plik przy raporcie
+// i zamykaniu.
 func (l *diagLogger) log(level, op, msg string) {
 	if l == nil || l.closed.Load() {
 		return
@@ -300,17 +308,6 @@ func (l *diagLogger) log(level, op, msg string) {
 			l.lastErrs = l.lastErrs[len(l.lastErrs)-20:]
 		}
 		l.mu.Unlock()
-		ack := make(chan struct{})
-		select {
-		case l.queue <- diagEntry{line: line, ack: ack, syncFile: true}:
-			select {
-			case <-ack:
-			case <-time.After(2 * time.Second):
-			}
-		case <-time.After(500 * time.Millisecond):
-			l.dropped.Add(1)
-		}
-		return
 	}
 	select {
 	case l.queue <- diagEntry{line: line}:
@@ -325,12 +322,12 @@ func (l *diagLogger) flush() {
 	}
 	ack := make(chan struct{})
 	select {
-	case l.queue <- diagEntry{ack: ack, syncFile: true}:
+	case l.queue <- diagEntry{ack: ack}:
 		select {
 		case <-ack:
-		case <-time.After(2 * time.Second):
+		case <-time.After(300 * time.Millisecond):
 		}
-	case <-time.After(500 * time.Millisecond):
+	default:
 	}
 }
 
@@ -651,6 +648,7 @@ func clearDiagLogs() error {
 // cappedBuffer ogranicza rozmiar przechwytywanego wyjścia CLI, zachowując
 // początek i koniec. Bez limitu gadatliwy proces mógł zjeść całą pamięć.
 type cappedBuffer struct {
+	mu      sync.Mutex
 	head    []byte
 	tail    []byte
 	limit   int
@@ -665,6 +663,8 @@ func newCappedBuffer(limit int) *cappedBuffer {
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	n := len(p)
 	headCap := c.limit / 4
 	if len(c.head) < headCap {
@@ -688,6 +688,8 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 }
 
 func (c *cappedBuffer) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.dropped == 0 {
 		return string(c.head) + string(c.tail)
 	}

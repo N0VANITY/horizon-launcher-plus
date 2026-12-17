@@ -18,15 +18,6 @@ const (
 	wmEraseBkgnd    = 0x0014
 	wmGetMinMaxInfo = 0x0024
 	lbnSelChange    = 1
-	odsSelected     = 0x0001
-	odsDisabled     = 0x0004
-	odsFocus        = 0x0010
-	dtCenter        = 0x0001
-	dtVCenter       = 0x0004
-	dtWordBreak     = 0x0010
-	dtSingleLine    = 0x0020
-	dtLeft          = 0x0000
-	dtEndEllipsis   = 0x8000
 )
 
 type minMaxInfo struct {
@@ -42,23 +33,10 @@ func defWndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 	return r
 }
 
-func colorRGB(color uintptr) (int, int, int) {
-	return int(color & 0xFF), int((color >> 8) & 0xFF), int((color >> 16) & 0xFF)
-}
-
-func mixColor(a, b uintptr, t float64) uintptr {
-	ar, ag, ab := colorRGB(a)
-	br, bg, bb := colorRGB(b)
-	r := int(float64(ar) + float64(br-ar)*t)
-	g := int(float64(ag) + float64(bg-ag)*t)
-	bl := int(float64(ab) + float64(bb-ab)*t)
-	return uintptr(r | g<<8 | bl<<16)
-}
-
-// Cache zasobów GDI: wcześniej każdy pasek gradientu i każda karta
-// tworzyły i usuwały pędzel/pióro przy każdym odmalowaniu.
+// Ultralekkie tło 1.3.0: dwa płaskie prostokąty (treść + sidebar)
+// i jedna linia. Zero gradientów, kart, cieni i logo rysowanego ręcznie.
+// WS_CLIPCHILDREN sprawia, że rodzic nie maluje pod kontrolkami.
 var brushCache = map[uintptr]uintptr{}
-var penCache = map[[3]uintptr]uintptr{}
 
 func cachedBrush(color uintptr) uintptr {
 	if brush, ok := brushCache[color]; ok {
@@ -69,225 +47,20 @@ func cachedBrush(color uintptr) uintptr {
 	return brush
 }
 
-func cachedPen(style, width, color uintptr) uintptr {
-	key := [3]uintptr{style, width, color}
-	if pen, ok := penCache[key]; ok {
-		return pen
-	}
-	pen, _, _ := proc(gdi32, "CreatePen").Call(style, width, color)
-	penCache[key] = pen
-	return pen
-}
-
 func fillRectColor(hdc uintptr, rc rect, color uintptr) {
 	proc(user32, "FillRect").Call(hdc, uintptr(unsafe.Pointer(&rc)), cachedBrush(color))
 }
 
-func roundRectPath(hdc uintptr, rc rect, radius int32, fill, border uintptr, borderWidth int32) {
-	pen := cachedPen(0, uintptr(borderWidth), border)
-	brush := cachedBrush(fill)
-	oldPen, _, _ := proc(gdi32, "SelectObject").Call(hdc, pen)
-	oldBrush, _, _ := proc(gdi32, "SelectObject").Call(hdc, brush)
-	proc(gdi32, "RoundRect").Call(hdc,
-		uintptr(rc.Left), uintptr(rc.Top), uintptr(rc.Right), uintptr(rc.Bottom),
-		uintptr(radius), uintptr(radius))
-	proc(gdi32, "SelectObject").Call(hdc, oldPen)
-	proc(gdi32, "SelectObject").Call(hdc, oldBrush)
-}
-
-func gradientRoundRect(hdc uintptr, rc rect, radius int32, from, to uintptr) {
-	region, _, _ := proc(gdi32, "CreateRoundRectRgn").Call(
-		uintptr(rc.Left), uintptr(rc.Top), uintptr(rc.Right+1), uintptr(rc.Bottom+1),
-		uintptr(radius), uintptr(radius))
-	proc(gdi32, "SelectClipRgn").Call(hdc, region)
-	width := rc.Right - rc.Left
-	if width < 1 {
-		width = 1
-	}
-	steps := int(width / 24)
-	if steps < 6 {
-		steps = 6
-	}
-	if steps > 16 {
-		steps = 16
-	}
-	for i := 0; i < steps; i++ {
-		x0 := rc.Left + int32(float64(width)*float64(i)/float64(steps))
-		x1 := rc.Left + int32(float64(width)*float64(i+1)/float64(steps)) + 1
-		fillRectColor(hdc, rect{x0, rc.Top, x1, rc.Bottom},
-			mixColor(from, to, float64(i)/float64(steps-1)))
-	}
-	proc(gdi32, "SelectClipRgn").Call(hdc, 0)
-	proc(gdi32, "DeleteObject").Call(region)
-}
-
-// backgroundAt zwraca kolor tła pod kontrolką (sidebar/karta/status),
-// żeby etykiety i zaokrąglone rogi przycisków nie zostawiały prostokątów.
+// backgroundAt zwraca płaski kolor otoczenia kontrolki: sidebar albo treść.
 func backgroundAt(hwnd uintptr) (uintptr, uintptr) {
-	if app == nil || hwnd == 0 {
-		return colBG, brushBG
-	}
-	// Współrzędne projektowe znamy z rejestru kontrolek — bez wywołań
-	// GetWindowRect/ScreenToClient w ścieżce rysowania.
-	var x, y int32
-	if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
-		c := app.ctls[idx]
-		x, y = c.x+c.w/2, c.y+c.h/2
-	} else {
-		var rc rect
-		proc(user32, "GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&rc)))
-		center := point{(rc.Left + rc.Right) / 2, (rc.Top + rc.Bottom) / 2}
-		proc(user32, "ScreenToClient").Call(app.hwnd, uintptr(unsafe.Pointer(&center)))
-		x, y = app.designPoint(center.X, center.Y)
-	}
-	if x < 208 {
-		if y >= 606 && y <= 722 {
-			return colPanel, brushPanel
-		}
-		return colSidebar, brushSidebar
-	}
-	if y >= 744 && y <= 800 {
-		return colPanel, brushPanel
-	}
-	for _, card := range app.cards {
-		if card.section == app.section &&
-			x >= card.x && x < card.x+card.w && y >= card.y && y < card.y+card.h {
-			return colPanel, brushPanel
+	if app != nil && hwnd != 0 {
+		if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
+			if app.ctls[idx].x < 208 {
+				return colSidebar, brushSidebar
+			}
 		}
 	}
 	return colBG, brushBG
-}
-
-func drawOwnerButton(dis *drawItemStruct) {
-	id := int(dis.CtlID)
-	text := getText(dis.HwndItem)
-	isNav := id >= idNavBase && id < idNavBase+secCount
-	selected := isNav && app != nil && app.section == id-idNavBase
-	disabled := dis.ItemState&odsDisabled != 0
-	pressed := dis.ItemState&odsSelected != 0
-	focused := dis.ItemState&odsFocus != 0 ||
-		(app != nil && app.focusedBtn == dis.HwndItem)
-	hovered := app != nil && app.hoveredBtn == dis.HwndItem && !disabled
-
-	// Najpierw wyczyść narożniki kolorem otoczenia.
-	bgColor, _ := backgroundAt(dis.HwndItem)
-	fillRectColor(dis.HDC, dis.RcItem, bgColor)
-
-	rc := dis.RcItem
-	radius := int32(14)
-	if rc.Bottom-rc.Top < 36 {
-		radius = 10
-	}
-	textColor := uintptr(colText)
-	switch {
-	case disabled:
-		roundRectPath(dis.HDC, rc, radius, colPanel, colBorder, 1)
-		textColor = colFaint
-	case id == idPlay:
-		from, to := uintptr(colMint), uintptr(colAccent2)
-		if hovered {
-			from, to = mixColor(from, 0xFFFFFF, 0.12), mixColor(to, 0xFFFFFF, 0.10)
-		}
-		if pressed {
-			from, to = mixColor(from, 0x000000, 0.14), mixColor(to, 0x000000, 0.14)
-		}
-		gradientRoundRect(dis.HDC, rc, 18, from, to)
-		textColor = 0x20140A // RGB(10,20,32)
-	case primaryButtons[id] || selected:
-		from, to := uintptr(colAccent), uintptr(colAccent2)
-		if hovered {
-			from, to = mixColor(from, 0xFFFFFF, 0.13), mixColor(to, 0xFFFFFF, 0.10)
-		}
-		if pressed {
-			from, to = mixColor(from, 0x000000, 0.16), mixColor(to, 0x000000, 0.16)
-		}
-		gradientRoundRect(dis.HDC, rc, radius, from, to)
-	case isNav:
-		if hovered {
-			roundRectPath(dis.HDC, rc, radius, colPanel2, colBorder, 1)
-		}
-		textColor = colMuted
-		if hovered {
-			textColor = colText
-		}
-	default:
-		fill := uintptr(colPanel2)
-		if hovered {
-			fill = colPanelHi
-		}
-		if pressed {
-			fill = colPanel
-		}
-		roundRectPath(dis.HDC, rc, radius, fill, colBorder, 1)
-	}
-
-	if isNav && !disabled {
-		dotColor := uintptr(colFaint)
-		if selected {
-			dotColor = 0xFFFFFF
-		} else if hovered {
-			dotColor = colAccent2
-		}
-		cy := (rc.Top + rc.Bottom) / 2
-		dot := rect{rc.Left + 14, cy - 4, rc.Left + 22, cy + 4}
-		roundRectPath(dis.HDC, dot, 4, dotColor, dotColor, 1)
-	}
-	if selected {
-		indicator := rect{rc.Left + 5, rc.Top + 10, rc.Left + 9, rc.Bottom - 10}
-		roundRectPath(dis.HDC, indicator, 4, 0xFFFFFF, 0xFFFFFF, 1)
-	}
-	if focused && !disabled {
-		focusRc := rect{rc.Left + 3, rc.Top + 3, rc.Right - 3, rc.Bottom - 3}
-		pen := cachedPen(2, 1, uintptr(colAccent2)) // PS_DOT
-		oldPen, _, _ := proc(gdi32, "SelectObject").Call(dis.HDC, pen)
-		oldBrush, _, _ := proc(gdi32, "SelectObject").Call(dis.HDC,
-			mustStockObject(5)) // NULL_BRUSH
-		proc(gdi32, "RoundRect").Call(dis.HDC,
-			uintptr(focusRc.Left), uintptr(focusRc.Top),
-			uintptr(focusRc.Right), uintptr(focusRc.Bottom), 12, 12)
-		proc(gdi32, "SelectObject").Call(dis.HDC, oldPen)
-		proc(gdi32, "SelectObject").Call(dis.HDC, oldBrush)
-	}
-
-	proc(gdi32, "SetBkMode").Call(dis.HDC, 1)
-	proc(gdi32, "SetTextColor").Call(dis.HDC, textColor)
-	font := sendMessage(dis.HwndItem, 0x0031, 0, 0) // WM_GETFONT
-	if font != 0 {
-		proc(gdi32, "SelectObject").Call(dis.HDC, font)
-	}
-	textRc := rc
-	textRc.Left += 14
-	textRc.Right -= 10
-	if pressed {
-		textRc.Top++
-		textRc.Bottom++
-	}
-	flags := uintptr(dtWordBreak | dtEndEllipsis)
-	if isNav {
-		flags |= dtLeft
-		textRc.Left += 24
-	} else {
-		flags |= dtCenter
-	}
-	// DT_VCENTER działa tylko z DT_SINGLELINE; dla zawijanych etykiet
-	// mierzymy wysokość tekstu i centrujemy ręcznie.
-	measure := textRc
-	proc(user32, "DrawTextW").Call(dis.HDC,
-		uintptr(unsafe.Pointer(utf16Ptr(text))), uintptr(^uint(0)),
-		uintptr(unsafe.Pointer(&measure)), flags|0x0400) // DT_CALCRECT
-	textH := measure.Bottom - measure.Top
-	availH := textRc.Bottom - textRc.Top
-	if textH < availH {
-		textRc.Top += (availH - textH) / 2
-	}
-	proc(user32, "DrawTextW").Call(dis.HDC,
-		uintptr(unsafe.Pointer(utf16Ptr(text))), uintptr(^uint(0)),
-		uintptr(unsafe.Pointer(&textRc)), flags)
-}
-
-func mustStockObject(index uintptr) uintptr {
-	obj, _, _ := proc(gdi32, "GetStockObject").Call(index)
-	return obj
 }
 
 func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
@@ -297,71 +70,23 @@ func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
 		proc(gdi32, "SetBkColor").Call(hdc, uintptr(colInput))
 		return brushInput
 	}
-	// Etykiety nad kartami/sidebarem oraz checkboxy: tło otoczenia.
-	// Eyebrow rozpoznajemy po fontcie i kolorujemy akcentem.
 	if hwnd != 0 && sendMessage(hwnd, 0x0031, 0, 0) == fontEyebrow {
-		proc(gdi32, "SetTextColor").Call(hdc, uintptr(colAccent2))
+		proc(gdi32, "SetTextColor").Call(hdc, uintptr(colAccent))
 	}
 	color, brush := backgroundAt(hwnd)
 	proc(gdi32, "SetBkColor").Call(hdc, color)
 	return brush
 }
 
-// drawBackground maluje sidebar, karty, status i dyskretny motyw horyzontu.
 func drawBackground(hdc uintptr, client rect) {
 	fillRectColor(hdc, client, colBG)
 	if app == nil {
 		return
 	}
-	scale := app.layoutScale
-	if scale <= 0 {
-		scale = uiScale
-	}
-	// Delikatny pionowy gradient tła treści.
-	for i := 0; i < 6; i++ {
-		y0 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i)/6)
-		y1 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i+1)/6) + 1
-		fillRectColor(hdc, rect{client.Left, y0, client.Right, y1},
-			mixColor(colBG, 0x24150E, float64(i)/5*0.55))
-	}
-	// Sidebar.
 	side := app.scaledRect(0, 0, 208, designH)
 	fillRectColor(hdc, side, colSidebar)
 	edge := app.scaledRect(207, 0, 1, designH)
 	fillRectColor(hdc, edge, colBorder)
-	// Znak graficzny: gradientowy kafelek z linią horyzontu.
-	logo := app.scaledRect(22, 20, 42, 42)
-	gradientRoundRect(hdc, logo, int32(13*scale+0.5), colAccent, colAccent2)
-	pen := cachedPen(0, uintptr(int32(3*scale+0.5)), uintptr(0xFFFFFF))
-	oldPen, _, _ := proc(gdi32, "SelectObject").Call(hdc, pen)
-	horizonY := logo.Top + (logo.Bottom-logo.Top)*58/100
-	proc(gdi32, "MoveToEx").Call(hdc, uintptr(logo.Left+int32(9*scale)), uintptr(horizonY), 0)
-	proc(gdi32, "LineTo").Call(hdc, uintptr(logo.Right-int32(9*scale)), uintptr(horizonY))
-	sun := app.scaledRect(37, 29, 12, 12)
-	roundRectPath(hdc, sun, int32(6*scale+0.5), 0xFFFFFF, 0xFFFFFF, 1)
-	proc(gdi32, "SelectObject").Call(hdc, oldPen)
-	// Karta informacji w sidebarze.
-	footer := app.scaledRect(16, 606, 176, 116)
-	roundRectPath(hdc, footer, int32(16*scale+0.5), colPanel, colBorder, 1)
-	// Karty aktywnej sekcji z miękkim cieniem.
-	for _, card := range app.cards {
-		if card.section != app.section {
-			continue
-		}
-		rc := app.scaledRect(card.x, card.y, card.w, card.h)
-		shadow := rect{rc.Left + 3, rc.Top + 5, rc.Right + 3, rc.Bottom + 5}
-		roundRectPath(hdc, shadow, int32(18*scale+0.5), 0x0D0705, 0x0D0705, 1)
-		roundRectPath(hdc, rc, int32(18*scale+0.5), colPanel, colBorder, 1)
-		if card.accent {
-			line := app.scaledRect(card.x+18, card.y, 72, 3)
-			gradientRoundRect(hdc, line, 2, colAccent, colAccent2)
-		}
-	}
-	// Pasek statusu jako karta z kropką stanu.
-	status := app.scaledRect(cardX, 744, cardW, 52)
-	roundRectPath(hdc, status, int32(16*scale+0.5), colPanel, colBorder, 1)
-	dot := app.scaledRect(contentX+2, 764, 12, 12)
-	roundRectPath(hdc, dot, int32(6*scale+0.5), colMint, colMint, 1)
 }
 
 func handleCommand(id, code int) {
@@ -556,6 +281,9 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintp
 		return 0
 	case wmDestroy:
 		proc(user32, "KillTimer").Call(hwnd, 1)
+		if app != nil {
+			app.flushSettingsSave()
+		}
 		proc(user32, "PostQuitMessage").Call(0)
 		return 0
 	case wmSize:
@@ -571,31 +299,9 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintp
 			uintptr(suggested.Bottom-suggested.Top), 0x0014) // NOZORDER|NOACTIVATE
 		return 0
 	case wmTimer:
+		// Tylko heartbeat watchdoga raz na sekundę. Żadnego sprawdzania
+		// kursora/hover i żadnego odmalowania przy ruchu myszy.
 		watchdog.beat(diagLastOp())
-		if app != nil {
-			var pt point
-			proc(user32, "GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
-			focused, _, _ := proc(user32, "GetFocus").Call()
-			if pt != app.lastCursor || focused != app.focusedBtn {
-				app.lastCursor = pt
-				hovered, _, _ := proc(user32, "WindowFromPoint").Call(
-					uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
-				if !app.buttonSet[hovered] {
-					hovered = 0
-				}
-				if hovered != app.hoveredBtn || focused != app.focusedBtn {
-					oldHover, oldFocus := app.hoveredBtn, app.focusedBtn
-					app.hoveredBtn, app.focusedBtn = hovered, focused
-					seen := map[uintptr]bool{}
-					for _, h := range []uintptr{oldHover, hovered, oldFocus, focused} {
-						if h != 0 && !seen[h] {
-							seen[h] = true
-							proc(user32, "InvalidateRect").Call(h, 0, 1)
-						}
-					}
-				}
-			}
-		}
 		return 0
 	case wmGetMinMaxInfo:
 		info := (*minMaxInfo)(unsafe.Pointer(lparam))
@@ -612,9 +318,6 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintp
 		return 1
 	case wmCtlColorStatic, wmCtlColorEdit, wmCtlColorListBox, wmCtlColorBtn:
 		return ctlColor(wparam, lparam, message)
-	case wmDrawItem:
-		drawOwnerButton((*drawItemStruct)(unsafe.Pointer(lparam)))
-		return 1
 	case wmCommand:
 		handleCommand(int(wparam&0xFFFF), int((wparam>>16)&0xFFFF))
 		return 0
@@ -669,7 +372,7 @@ func benchLabel(parent uintptr, text string, x, y, w, h int32, bold bool) {
 }
 
 func benchButton(parent uintptr, text string, x, y, w, h int32, id int) {
-	hwnd := createWindowEx(0, "BUTTON", text, wsChild|wsVisible|wsTabStop|bsOwnerDraw,
+	hwnd := createWindowEx(0, "BUTTON", text, wsChild|wsVisible|wsTabStop|bsPushButton,
 		x, y, w, h, parent, uintptr(id))
 	setFont(hwnd, fontBold)
 }
@@ -689,7 +392,7 @@ func openBenchmarkWindow(parent uintptr) {
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	proc(user32, "RegisterClassExW").Call(uintptr(unsafe.Pointer(&wc)))
 	hwnd := createWindowEx(0, className, "Benchmark FPS — zapis wyniku",
-		wsOverlappedWindow, 140, 60, 800, 680, 0, 0)
+		wsOverlappedWindow|wsClipChildren, 140, 60, 800, 680, 0, 0)
 	benchHwnd = hwnd
 	proc(user32, "ShowWindow").Call(hwnd, swShow)
 	proc(user32, "UpdateWindow").Call(hwnd)
@@ -803,9 +506,6 @@ func benchWndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result 
 		return 1
 	case wmCtlColorStatic, wmCtlColorEdit, wmCtlColorListBox, wmCtlColorBtn:
 		return ctlColor(wparam, lparam, message)
-	case wmDrawItem:
-		drawOwnerButton((*drawItemStruct)(unsafe.Pointer(lparam)))
-		return 1
 	case wmCommand:
 		switch int(wparam & 0xFFFF) {
 		case idBenchSave:
@@ -845,19 +545,16 @@ func enableModernDPI() {
 	}
 }
 
-func applyDarkTitleBar(hwnd uintptr) {
-	enabled := int32(1)
+func applyLightTitleBar(hwnd uintptr) {
+	disabled := int32(0)
 	proc(dwmapi, "DwmSetWindowAttribute").Call(hwnd, 20,
-		uintptr(unsafe.Pointer(&enabled)), 4) // immersive dark mode
+		uintptr(unsafe.Pointer(&disabled)), 4) // jasny pasek tytułu
 	caption := uintptr(colSidebar)
 	proc(dwmapi, "DwmSetWindowAttribute").Call(hwnd, 35,
 		uintptr(unsafe.Pointer(&caption)), 4)
 	text := uintptr(colText)
 	proc(dwmapi, "DwmSetWindowAttribute").Call(hwnd, 36,
 		uintptr(unsafe.Pointer(&text)), 4)
-	round := int32(2)
-	proc(dwmapi, "DwmSetWindowAttribute").Call(hwnd, 33,
-		uintptr(unsafe.Pointer(&round)), 4) // Windows 11 rounded corners
 }
 
 // ---------- start ----------
@@ -898,13 +595,7 @@ func main() {
 	createFonts()
 	brushBG = makeBrush(colBG)
 	brushSidebar = makeBrush(colSidebar)
-	brushPanel = makeBrush(colPanel)
-	brushPanel2 = makeBrush(colPanel2)
-	brushPanelHi = makeBrush(colPanelHi)
 	brushInput = makeBrush(colInput)
-	brushAccent = makeBrush(colAccent)
-	brushAccent2 = makeBrush(colAccent2)
-	brushMint = makeBrush(colMint)
 	env := envMap()
 	home, _ := os.UserHomeDir()
 	// Log diagnostyczny startuje jako pierwszy — każdy kolejny etap
@@ -958,7 +649,7 @@ func main() {
 	}
 	hwnd := createWindowEx(0, className,
 		launcherName+" "+launcherVersion+" — launcher Horizona",
-		wsOverlappedWindow|wsVisible, winX, winY, winW, winH, 0, 0)
+		wsOverlappedWindow|wsVisible|wsClipChildren, winX, winY, winW, winH, 0, 0)
 	if hwnd == 0 {
 		diagLog("CRITICAL", "start", "CreateWindowEx nie powiodło się")
 		if diag != nil {
@@ -968,11 +659,11 @@ func main() {
 	}
 	diagInfo("start", "okno główne utworzone w %s od startu procesu",
 		time.Since(processStartedAt).Round(time.Millisecond))
-	applyDarkTitleBar(hwnd)
+	applyLightTitleBar(hwnd)
 	var client rect
 	proc(user32, "GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&client)))
 	app.layoutControls(client.Right, client.Bottom)
-	proc(user32, "SetTimer").Call(hwnd, 1, 120, 0)
+	proc(user32, "SetTimer").Call(hwnd, 1, 1000, 0)
 	proc(user32, "ShowWindow").Call(hwnd, swShow)
 	proc(user32, "UpdateWindow").Call(hwnd)
 	diagTimed("start:pierwsze-okno", processStartedAt, nil)

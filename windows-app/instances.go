@@ -447,7 +447,8 @@ type homeStatusData struct {
 // in Logi i diagnostyka / Instancje.
 func formatHomeStatus(d homeStatusData) string {
 	if d.Loading && d.InstanceName == "" && !d.AccountKnown {
-		return "Ładowanie statusu Horizona…\n\n" +
+		return "Startuję… sprawdzam Horizon w tle.\n" +
+			"Okno jest już gotowe; instancja i konto pojawią się etapami.\n\n" +
 			"Zoom: wbudowany — w grze przytrzymaj C i kręć kółkiem myszy."
 	}
 	var b strings.Builder
@@ -475,6 +476,9 @@ func formatHomeStatus(d homeStatusData) string {
 	}
 	if d.ScanKnown {
 		fmt.Fprintf(&b, "• Widok: render %d, LOD %d, modów: %d\n", d.Render, d.LOD, d.Mods)
+	}
+	if d.Loading {
+		b.WriteString("• Odświeżam status w tle…\n")
 	}
 	b.WriteString("\nZoom: wbudowany — w grze przytrzymaj C i kręć kółkiem myszy (bez limitu).")
 	return b.String()
@@ -510,10 +514,121 @@ func scanInstance(inst InstanceCandidate) instanceScan {
 	scan.Worlds = listWorlds(inst.Path)
 	scan.ResourcePacks = listLocalPacks(inst.Path, "resource")
 	scan.ShaderPacks = listLocalPacks(inst.Path, "shader")
-	for _, world := range scan.Worlds {
+	for i, world := range scan.Worlds {
+		if i >= 20 {
+			break // słaby dysk: data packi tylko dla pierwszych światów
+		}
 		scan.Datapacks[world] = worldDatapacks(inst.Path, world)
 	}
 	scan.Backups = listConfigBackups(inst.Path)
 	scan.ZoomText = builtinZoomStatus(inst.Path).Describe()
 	return scan
+}
+
+// ---------- etapowe odświeżanie i cache statusu (1.3.0) ----------
+
+// refreshResultCurrent reports whether a staged refresh result still
+// belongs to the newest refresh generation. Stale results are ignored
+// instead of overwriting fresher status.
+func refreshResultCurrent(resultGen, currentGen uint64) bool {
+	return resultGen != 0 && resultGen == currentGen
+}
+
+// preserveLastGood keeps the previous status when a stage failed or
+// timed out; a successful stage replaces it even with an empty list
+// (for example after signing out).
+func preserveLastGood[T any](old, fresh []T, success bool) []T {
+	if !success {
+		return old
+	}
+	return fresh
+}
+
+// statusCacheFromSettings rebuilds the last known good status so the
+// first window can render immediately, before any CLI call finishes.
+func statusCacheFromSettings(settings LauncherSettings) (
+	instances []InstanceCandidate, cliInstances []CLIInstance,
+	accounts []AccountInfo, versions []string, accountKnown bool) {
+	for _, cached := range settings.CachedInstances {
+		name := cached.Name
+		if name == "" {
+			name = cached.CLIName
+		}
+		instances = append(instances, InstanceCandidate{
+			Path: cached.Path, Name: name, CLIName: cached.CLIName,
+			CLIID: cached.CLIID, CLISelected: cached.Selected,
+			CLIResolved: cached.CLIName != "" || cached.CLIID != "",
+			IsMain:      sanitizeCLIInstanceName(cached.CLIName) == "Horizon",
+			Source:      "cache statusu",
+		})
+		if cached.CLIName != "" || cached.CLIID != "" {
+			cliInstances = append(cliInstances, CLIInstance{
+				Name: cached.CLIName, ID: cached.CLIID,
+				Path: cached.Path, Selected: cached.Selected,
+			})
+		}
+	}
+	if len(instances) == 0 && (settings.SelectedInstanceName != "" ||
+		settings.SelectedInstanceCLI != "" || settings.SelectedInstancePath != "") {
+		name := settings.SelectedInstanceName
+		if name == "" {
+			name = settings.SelectedInstanceCLI
+		}
+		instances = append(instances, InstanceCandidate{
+			Path: settings.SelectedInstancePath, Name: name,
+			CLIName:     sanitizeCLIInstanceName(settings.SelectedInstanceCLI),
+			CLISelected: true, Source: "cache statusu",
+			IsMain: sanitizeCLIInstanceName(settings.SelectedInstanceCLI) == "Horizon",
+		})
+	}
+	account := strings.TrimSpace(settings.CachedAccount)
+	if account == "" {
+		account = strings.TrimSpace(settings.SelectedAccount)
+	}
+	if account != "" {
+		accounts = []AccountInfo{{Name: account, Selected: true}}
+		accountKnown = true
+	}
+	versions = append([]string(nil), settings.CachedVersions...)
+	return instances, cliInstances, accounts, versions, accountKnown
+}
+
+// updateStatusCache stores the newest good status in settings and
+// reports whether anything changed (so callers save only on change).
+func updateStatusCache(settings *LauncherSettings,
+	instances []InstanceCandidate, accounts []AccountInfo,
+	versions []string) bool {
+	var cached []CachedInstance
+	for _, inst := range instances {
+		if len(cached) >= 50 {
+			break
+		}
+		cached = append(cached, CachedInstance{
+			Name: inst.DisplayName(), CLIName: inst.CLIArgName(),
+			CLIID: inst.CLIID, Path: inst.Path, Selected: inst.CLISelected,
+		})
+	}
+	account := ""
+	for _, acc := range accounts {
+		if acc.Selected || acc.Name == settings.SelectedAccount {
+			account = acc.Name
+			break
+		}
+	}
+	if account == "" && len(accounts) > 0 {
+		account = accounts[0].Name
+	}
+	trimmedVersions := versions
+	if len(trimmedVersions) > 20 {
+		trimmedVersions = trimmedVersions[:20]
+	}
+	changed := fmt.Sprint(settings.CachedInstances) != fmt.Sprint(cached) ||
+		settings.CachedAccount != account ||
+		fmt.Sprint(settings.CachedVersions) != fmt.Sprint(trimmedVersions)
+	if changed {
+		settings.CachedInstances = cached
+		settings.CachedAccount = account
+		settings.CachedVersions = append([]string(nil), trimmedVersions...)
+	}
+	return changed
 }

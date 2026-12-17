@@ -25,28 +25,42 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const launcherVersion = "1.2.3"
+const launcherVersion = "1.3.0"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
 
+// CachedInstance is the last known good instance status. It lets the
+// first window render instantly on weak PCs before any CLI call finishes.
+type CachedInstance struct {
+	Name     string `json:"name,omitempty"`
+	CLIName  string `json:"cli_name,omitempty"`
+	CLIID    string `json:"cli_id,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Selected bool   `json:"selected,omitempty"`
+}
+
 type LauncherSettings struct {
-	SelectedInstancePath string   `json:"selected_instance_path"`
-	SelectedInstanceName string   `json:"selected_instance_name"`
-	SelectedInstanceCLI  string   `json:"selected_instance_cli,omitempty"`
-	SelectedVersion      string   `json:"selected_version"`
-	SelectedAccount      string   `json:"selected_account"`
-	Preset               string   `json:"preset"`
-	WhilePlaying         string   `json:"while_playing"` // stay | minimize
-	HorizonCLIPath       string   `json:"horizon_cli_path"`
-	CheckUpdatesOnStart  bool     `json:"check_updates_on_start"`
-	LastPlayed           string   `json:"last_played"`
-	LastInstancePlayed   string   `json:"last_instance_played"`
-	LocalServers         []Server `json:"local_servers,omitempty"`
-	ZoomTrustGranted     bool     `json:"zoom_trust_granted,omitempty"`
+	SelectedInstancePath string           `json:"selected_instance_path"`
+	SelectedInstanceName string           `json:"selected_instance_name"`
+	SelectedInstanceCLI  string           `json:"selected_instance_cli,omitempty"`
+	SelectedVersion      string           `json:"selected_version"`
+	SelectedAccount      string           `json:"selected_account"`
+	Preset               string           `json:"preset"`
+	WhilePlaying         string           `json:"while_playing"` // stay | minimize
+	HorizonCLIPath       string           `json:"horizon_cli_path"`
+	CheckUpdatesOnStart  bool             `json:"check_updates_on_start"`
+	LastPlayed           string           `json:"last_played"`
+	LastInstancePlayed   string           `json:"last_instance_played"`
+	LocalServers         []Server         `json:"local_servers,omitempty"`
+	ZoomTrustGranted     bool             `json:"zoom_trust_granted,omitempty"`
+	CachedInstances      []CachedInstance `json:"cached_instances,omitempty"`
+	CachedAccount        string           `json:"cached_account,omitempty"`
+	CachedVersions       []string         `json:"cached_versions,omitempty"`
 }
 
 type Server struct {
@@ -119,7 +133,11 @@ func migrateLauncherSettings(settings *LauncherSettings) {
 	}
 }
 
+var settingsWriteMu sync.Mutex
+
 func saveLauncherSettings(path string, settings LauncherSettings) error {
+	settingsWriteMu.Lock()
+	defer settingsWriteMu.Unlock()
 	migrateLauncherSettings(&settings)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -143,6 +161,36 @@ type cliResult struct {
 	Err      error
 }
 
+// cliWaitDelay bounds how long cmd.Run/Wait may block after the process
+// exits or the context times out while a child process still holds the
+// stdout/stderr pipes. Without it a status call could hang far beyond
+// its timeout on a weak PC.
+const cliWaitDelay = 2 * time.Second
+
+// configureCLICommand gives stdout and stderr separate capped buffers.
+// Sharing one buffer between both streams races: os/exec copies them
+// from two goroutines.
+func configureCLICommand(cmd *exec.Cmd) (stdout, stderr *cappedBuffer) {
+	stdout = newCappedBuffer(128 << 10)
+	stderr = newCappedBuffer(128 << 10)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.WaitDelay = cliWaitDelay
+	return stdout, stderr
+}
+
+func combineCLIOutput(stdout, stderr string) string {
+	stdout = strings.TrimSpace(stdout)
+	stderr = strings.TrimSpace(stderr)
+	if stdout == "" {
+		return stderr
+	}
+	if stderr == "" || stderr == stdout {
+		return stdout
+	}
+	return stdout + "\n" + stderr
+}
+
 // runHorizonCLI uruchamia oficjalny launcher z limitem czasu i przechwytuje
 // wyjście przez pipe (na Windows horizon-launcher.exe jest programem
 // okienkowym — pipe + Wait daje wyjście i kod zakończenia).
@@ -161,12 +209,9 @@ func runHorizonCLI(cli string, timeout time.Duration, args ...string) cliResult 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cli, args...)
-	// Wyjście z limitem rozmiaru: gadatliwy proces nie zje pamięci launchera.
-	buf := newCappedBuffer(256 << 10)
-	cmd.Stdout = buf
-	cmd.Stderr = buf
+	stdout, stderr := configureCLICommand(cmd)
 	err := cmd.Run()
-	result := cliResult{Output: strings.TrimSpace(buf.String()), Err: err}
+	result := cliResult{Output: combineCLIOutput(stdout.String(), stderr.String()), Err: err}
 	if cmd.ProcessState != nil {
 		result.ExitCode = cmd.ProcessState.ExitCode()
 	}

@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.2.3 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.3.0 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -8,11 +8,10 @@ Wersja 1.2.0 nigdy nie została opublikowana jako Release (workflow w repo
 był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
 poniżej — nie publikujemy jej jako finalnej; poprawnym wydaniem jest
 **v1.2.2** (v1.2.1 opublikowano, ale Horizon odrzucał jej zoom —
-patrz „Naprawa 1.2.2”). Kod 1.2.3 (logi diagnostyczne + optymalizacja,
-patrz niżej) jest w repozytorium; pobieralny Release v1.2.3 powstanie po
-zmianie trzech wystąpień wersji w workflow i uruchomieniu go — Jakub
-dostaje gotowy `.exe` 1.2.3 bezpośrednio w czacie, bez męczenia się
-z GitHubem.
+patrz „Naprawa 1.2.2”). Wersja 1.3.0 (pełna przebudowa GUI i
+odświeżania pod najsłabsze komputery, patrz niżej) jest przekazywana
+Jakubowi jako gotowy `.exe` bezpośrednio w czacie, bez GitHuba i bez
+workflow. Release v1.3.0 nie istnieje.
 
 ## Korekta zakresu i wynik
 
@@ -22,17 +21,69 @@ Zbudowano więc nowy program będący głównym punktem wejścia do gry, w któr
 mody są jedną z dziewięciu sekcji:
 
 - **`dist/horizon-launcher-plus.exe`** — PE32+ executable (GUI) x86-64,
-  6603776 bajtów (6,3 MiB), Go 1.22, Win32 bez CGO,
-  nowoczesny ciemny polski interfejs z nawigacją boczną, ikoną
-  i VERSIONINFO 1.2.3.
-- SHA-256 lokalnej budowy: `f9d357fa7a53f78f498bc76c5f82b118fb1319c0344e25b0b4ac51cf8cff0968`
+  6589952 bajtów (6,3 MiB), Go 1.22, Win32 bez CGO,
+  ultralekki jasny polski interfejs ze standardowymi kontrolkami
+  Win32, nawigacją boczną, ikoną i VERSIONINFO 1.3.0.
+- SHA-256 lokalnej budowy: `830991bcbee3deb8d40eceac1a795920d41f8ce4ef6d0b7113d2db5bceba921b`
   (też w `dist/horizon-launcher-plus.exe.sha256`). Budowa w GitHub Actions
   może mieć inną sumę; wiążąca jest suma dołączona do Release.
 - Plik jest **niepodpisany** — SmartScreen: „Więcej informacji → Uruchom
   mimo to".
 - Autotest: `horizon-launcher-plus.exe --selftest` zapisuje
   `horizon-launcher-plus-selftest.txt` obok programu.
-- Zrzut GUI (Wine/Xvfb): `dist/horizon-launcher-plus-gui.png`.
+- Zrzut GUI 1.3.0: brak (Wine niedostępny w środowisku budowy);
+  wygląd i brak mrugania wymagają testu na Windows Jakuba.
+
+## Pełna przebudowa 1.3.0 po teście na słabym laptopie
+
+Test 1.2.3: tytuł „brak odpowiedzi”, wiszące „Ładowanie statusu
+Horizona...”, brak instancji, „sprawdzam konto...” i mruganie całego
+launchera przy ruchu myszy. Przyczyny: timer hover 120 ms z
+`InvalidateRect(erase=1)` owner-draw przycisków z gradientami,
+`WM_ERASEBKGND` malujące gradient/karty/cienie, brak
+`WS_CLIPCHILDREN`, pełne `RedrawWindow` przy layoutcie/sekcji,
+budowanie wszystkich 9 sekcji w `WM_CREATE`, trzy równoległe procesy
+CLI z publikacją dopiero po `wg.Wait()`, pipe CLI bez `WaitDelay`,
+współdzielony bufor stdout/stderr bez mutexa oraz synchroniczny fsync
+logów błędów z wątku UI.
+
+Naprawa 1.3.0:
+
+- GUI od zera: standardowe kontrolki Win32, płaskie jasne kolory,
+  zero gradientów/owner-draw/hover/cieni/animacji/timera myszy
+  (został heartbeat watchdoga 1 s bez odmalowania),
+  `WS_CLIPCHILDREN`/`WS_CLIPSIBLINGS`, tło = 2 prostokąty + linia,
+  brak `RedrawWindow` całego okna.
+- Leniwe sekcje: na starcie tylko sidebar/status/Start; pozostałe
+  sekcje przy pierwszym wejściu, wypełniane z cache. Listy/combo
+  ograniczone (500/300 pozycji), skan data packów do 20 światów.
+- Natychmiastowe okno z cache statusu (instancje/konto/wersje w
+  ustawieniach); CLI/sieć/skan/aktualizacje dopiero po pokazaniu okna,
+  sprawdzanie aktualizacji po odświeżeniu statusu.
+- Odświeżanie sekwencyjne i etapowe: lokalne → instancje CLI (12 s) →
+  konto (12 s) → wersje (12 s), publikacja każdego etapu od razu,
+  generacja odświeżania ignoruje nieaktualne wyniki, błąd/timeout
+  zachowuje ostatni dobry status, GRAJ i Odśwież nie są blokowane
+  przez odświeżanie. Skan modów/paczek dopiero w sekcjach Mody/
+  Ustawienia gry. Serwery: cache 30 s, bez blokowania GRAJ.
+- CLI: `cmd.WaitDelay` 2 s we wszystkich runnerach (status, pomocnicze,
+  proces gry), osobne bufory stdout/stderr po 128 KiB z mutexem.
+- Logi: kolejka 128, rotacja 3 × 1 MiB, ERROR/CRITICAL nigdy nie
+  blokują wywołującego (brak ack/fsync z UI), flush bez fsync.
+- UI: tylko zmienione teksty/listy (cache sygnatur), zapis ustawień
+  asynchroniczny i łączony, tylko przy zmianie cache statusu; layout
+  tylko widocznych kontrolek bieżącej sekcji.
+- Funkcje zachowane: legalne logowanie przez oficjalny Horizon,
+  prawdziwe instancje, GRAJ, wbudowany zoom C + kółko z `uses.json`
+  (wersja moda 1.3.0), mody/konwersja, presety LOD, serwery, logi i
+  raport. Bez non-premium.
+- Testy: Go 51/51 (w tym `-race`), Python 55/55, autotest launchera
+  i modów OK. Nowe testy regresji: brak hover/gradientów/owner-draw/
+  RedrawWindow w ścieżce GUI, leniwe sekcje, etapowa publikacja i
+  zachowanie statusu, cache statusu, WaitDelay/pipe potomny, osobne
+  bezpieczne bufory, nieblokujący log błędów.
+- Nie zmierzono jeszcze braku mrugania/płynności ani GRAJ/zoomu na
+  laptopie Jakuba — to rozstrzyga jego test.
 
 ## Logi i optymalizacja 1.2.3
 

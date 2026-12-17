@@ -24,7 +24,6 @@ var (
 	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
 	gdi32    = syscall.NewLazyDLL("gdi32.dll")
 	ole32    = syscall.NewLazyDLL("ole32.dll")
-	uxtheme  = syscall.NewLazyDLL("uxtheme.dll")
 	dwmapi   = syscall.NewLazyDLL("dwmapi.dll")
 )
 
@@ -36,11 +35,14 @@ const (
 	wsVScroll          = 0x00200000
 	wsHScroll          = 0x00100000
 	wsTabStop          = 0x00010000
+	wsClipSiblings     = 0x04000000
+	wsClipChildren     = 0x02000000
 	wsExClientEdge     = 0x00000200
 
 	bsPushButton    = 0x00000000
+	bsDefPushButton = 0x00000001
 	bsAutoCheckbox  = 0x00000003
-	bsOwnerDraw     = 0x0000000B
+	bsLeft          = 0x00000100
 	esMultiline     = 0x00000004
 	esAutoVScroll   = 0x00000040
 	esReadOnly      = 0x00000800
@@ -62,7 +64,6 @@ const (
 	wmCtlColorEdit    = 0x0133
 	wmCtlColorListBox = 0x0134
 	wmCtlColorBtn     = 0x0135
-	wmDrawItem        = 0x002B
 	wmApp             = 0x8000
 	wmJobDone         = wmApp + 1
 
@@ -91,34 +92,35 @@ const (
 	swShow = 5
 )
 
-// Kolory (COLORREF = BGR). Nowoczesna, głęboka paleta granatowa
-// z gradientowym akcentem fiolet -> cyjan i miętowym przyciskiem GRAJ.
+// Kolory (COLORREF = BGR). Ultralekkie, płaskie, jasne GUI 1.3.0:
+// standardowe kontrolki Win32, zero gradientów/cieni/hover. Jasne tło
+// pasuje do natywnych przycisków Windows, więc nic nie trzeba rysować
+// ręcznie i ruch myszy nie wywołuje żadnego odmalowania.
 const (
-	colBG      = 0x160D0A // RGB(10,13,22)
-	colSidebar = 0x1D110D // RGB(13,17,29)
-	colPanel   = 0x2A1A14 // RGB(20,26,42)
-	colPanel2  = 0x37231B // RGB(27,35,55)
-	colPanelHi = 0x4A3226 // RGB(38,50,74)
-	colInput   = 0x22140F // RGB(15,20,34)
-	colBorder  = 0x52392D // RGB(45,57,82)
-	colAccent  = 0xFF5C7C // RGB(124,92,255)
-	colAccent2 = 0xF4C738 // RGB(56,199,244)
-	colMint    = 0x99D334 // RGB(52,211,153)
-	colText    = 0xF9F5F1 // RGB(241,245,249)
-	colMuted   = 0xB8A394 // RGB(148,163,184)
-	colFaint   = 0x8A7464 // RGB(100,116,138)
-	colGreen   = 0x99D334
-	colOrange  = 0x0B9EF5 // RGB(245,158,11)
-	colRed     = 0x6868F8 // RGB(248,104,104)
+	colBG      = 0xF3F3F3 // RGB(243,243,243)
+	colSidebar = 0xE7E7E7 // RGB(231,231,231)
+	colPanel   = 0xFFFFFF
+	colPanel2  = 0xFFFFFF
+	colPanelHi = 0xFFFFFF
+	colInput   = 0xFFFFFF
+	colBorder  = 0xC8C8C8 // RGB(200,200,200)
+	colAccent  = 0xB45A00 // RGB(0,90,180) — tylko tekst akcentu
+	colAccent2 = 0xB45A00
+	colMint    = 0x3C7A1E // RGB(30,122,60)
+	colText    = 0x1A1A1A // RGB(26,26,26)
+	colMuted   = 0x5A5A5A // RGB(90,90,90)
+	colFaint   = 0x767676
+	colGreen   = 0x3C7A1E
+	colOrange  = 0x0066CC
+	colRed     = 0x1E1EC8
 )
 
 var (
-	brushBG, brushSidebar, brushPanel, brushPanel2, brushPanelHi uintptr
-	brushInput, brushAccent, brushAccent2, brushMint             uintptr
-	fontNormal, fontBold, fontTitle, fontBig, fontNav            uintptr
-	fontSmall, fontEyebrow, fontLogo                             uintptr
-	appInstance                                                  uintptr
-	uiScale                                                      = 1.0
+	brushBG, brushSidebar, brushInput                 uintptr
+	fontNormal, fontBold, fontTitle, fontBig, fontNav uintptr
+	fontSmall, fontEyebrow, fontLogo                  uintptr
+	appInstance                                       uintptr
+	uiScale                                           = 1.0
 )
 
 const (
@@ -164,18 +166,6 @@ type msg struct {
 	_       uint32
 }
 
-type drawItemStruct struct {
-	CtlType    uint32
-	CtlID      uint32
-	ItemID     uint32
-	ItemAction uint32
-	ItemState  uint32
-	HwndItem   uintptr
-	HDC        uintptr
-	RcItem     rect
-	ItemData   uintptr
-}
-
 func utf16Ptr(s string) *uint16 {
 	p, err := syscall.UTF16PtrFromString(s)
 	if err != nil {
@@ -195,16 +185,15 @@ func proc(dll *syscall.LazyDLL, name string) *syscall.LazyProc {
 
 func createWindowEx(exStyle uint32, className, title string, style uint32,
 	x, y, w, h int32, parent uintptr, id uintptr) uintptr {
+	if style&wsChild != 0 {
+		// Dzieci nie malują po sobie nawzajem — koniec mrugania.
+		style |= wsClipSiblings
+	}
 	hwnd, _, _ := proc(user32, "CreateWindowExW").Call(
 		uintptr(exStyle), uintptr(unsafe.Pointer(utf16Ptr(className))),
 		uintptr(unsafe.Pointer(utf16Ptr(title))),
 		uintptr(style), uintptr(x), uintptr(y), uintptr(w), uintptr(h),
 		parent, id, appInstance, 0)
-	if hwnd != 0 && (className == "EDIT" || className == "LISTBOX" || className == "COMBOBOX") {
-		// Ciemne paski przewijania i ramki tam, gdzie Windows/Wine to wspiera.
-		proc(uxtheme, "SetWindowTheme").Call(hwnd,
-			uintptr(unsafe.Pointer(utf16Ptr("DarkMode_Explorer"))), 0)
-	}
 	return hwnd
 }
 
@@ -239,7 +228,7 @@ func getText(hwnd uintptr) string {
 }
 
 func setFont(hwnd, font uintptr) {
-	sendMessage(hwnd, wmSetFont, font, 1)
+	sendMessage(hwnd, wmSetFont, font, 0)
 	switch font {
 	case fontBold:
 		pendingFontRoles[hwnd] = fontRoleBold
@@ -281,7 +270,16 @@ func fontForRole(role int) uintptr {
 	}
 }
 
+var lastEnabledState = map[uintptr]bool{}
+
 func enableWindow(hwnd uintptr, enabled bool) {
+	if hwnd == 0 {
+		return
+	}
+	if prev, ok := lastEnabledState[hwnd]; ok && prev == enabled {
+		return
+	}
+	lastEnabledState[hwnd] = enabled
 	var flag uintptr
 	if enabled {
 		flag = 1
@@ -333,14 +331,14 @@ func scaledFontSize(size float64) int32 {
 
 // createFonts (re)tworzy zestaw fontów dla bieżącej skali UI/DPI.
 func createFonts() {
-	fontNormal = makeFontWeight(scaledFontSize(15), 400)
-	fontBold = makeFontWeight(scaledFontSize(15), 650)
-	fontTitle = makeFontWeight(scaledFontSize(30), 700)
-	fontBig = makeFontWeight(scaledFontSize(34), 800)
-	fontNav = makeFontWeight(scaledFontSize(14.5), 600)
-	fontSmall = makeFontWeight(scaledFontSize(12.5), 400)
-	fontEyebrow = makeFontWeight(scaledFontSize(11), 700)
-	fontLogo = makeFontWeight(scaledFontSize(25), 800)
+	fontNormal = makeFontWeight(scaledFontSize(14), 400)
+	fontBold = makeFontWeight(scaledFontSize(14), 650)
+	fontTitle = makeFontWeight(scaledFontSize(24), 700)
+	fontBig = makeFontWeight(scaledFontSize(28), 800)
+	fontNav = makeFontWeight(scaledFontSize(13), 600)
+	fontSmall = makeFontWeight(scaledFontSize(11), 400)
+	fontEyebrow = makeFontWeight(scaledFontSize(10), 700)
+	fontLogo = makeFontWeight(scaledFontSize(20), 800)
 }
 
 func makeBrush(color uintptr) uintptr {
@@ -518,12 +516,6 @@ const (
 	idSetPresetCombo = 4807
 )
 
-var primaryButtons = map[int]bool{
-	idPlay: true, idInstallHorizon: true, idModInstall: true,
-	idGameApplyPreset: true, idSrvJoin: true, idInstCreate: true,
-	idVerInstall: true,
-}
-
 // ---------- stan aplikacji ----------
 
 type ctl struct {
@@ -538,13 +530,6 @@ type ctl struct {
 	laidOut                    bool
 }
 
-type cardSpec struct {
-	section int
-	x, y    int32
-	w, h    int32
-	accent  bool
-}
-
 type jobDone struct {
 	msg          string
 	err          error
@@ -553,26 +538,23 @@ type jobDone struct {
 }
 
 type launcherApp struct {
-	hwnd    uintptr
-	section int
-	ctls    []ctl
-	navBtns []uintptr
-	cards   []cardSpec
+	hwnd         uintptr
+	section      int
+	ctls         []ctl
+	navBtns      []uintptr
+	sectionBuilt [secCount]bool
 
-	building    bool
-	ctlByHwnd   map[uintptr]int
-	prevCrash   bool
-	startedAt   time.Time
-	layoutScale float64
-	layoutOffX  int32
-	layoutOffY  int32
-	hoveredBtn  uintptr
-	focusedBtn  uintptr
-	buttonSet   map[uintptr]bool
-	lastCursor  point
-	layoutW     int32
-	layoutH     int32
-	layoutDirty bool
+	building     bool
+	ctlByHwnd    map[uintptr]int
+	prevCrash    bool
+	startedAt    time.Time
+	layoutScale  float64
+	layoutOffX   int32
+	layoutOffY   int32
+	layoutW      int32
+	layoutH      int32
+	refreshGen   uint64
+	startupCheck bool
 
 	env          map[string]string
 	home         string
@@ -590,8 +572,8 @@ type launcherApp struct {
 	modsDirty    bool
 	gameDirty    bool
 	refreshGate  refreshGate
-	remoteGate   refreshGate
 	scanGate     refreshGate
+	serversGate  refreshGate
 	loading      bool
 	updateCheck  bool
 	mods         []InstalledMod
@@ -642,6 +624,10 @@ type launcherApp struct {
 
 	mu      sync.Mutex
 	pending []jobDone
+
+	settingsSaveMu      sync.Mutex
+	settingsSavePending *LauncherSettings
+	settingsSaving      bool
 }
 
 var app *launcherApp
@@ -651,16 +637,12 @@ const (
 	designH = 840
 )
 
-func (a *launcherApp) register(hwnd uintptr, section int) uintptr {
-	var rc rect
-	proc(user32, "GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&rc)))
-	topLeft := point{rc.Left, rc.Top}
-	proc(user32, "ScreenToClient").Call(a.hwnd, uintptr(unsafe.Pointer(&topLeft)))
+// register zapisuje projektowe współrzędne kontrolki podane przy
+// tworzeniu — bez GetWindowRect/ScreenToClient na każdą kontrolkę.
+func (a *launcherApp) register(hwnd uintptr, section int, x, y, w, h int32) uintptr {
 	role := pendingFontRoles[hwnd]
 	a.ctls = append(a.ctls, ctl{
-		hwnd: hwnd, section: section,
-		x: topLeft.X, y: topLeft.Y,
-		w: rc.Right - rc.Left, h: rc.Bottom - rc.Top,
+		hwnd: hwnd, section: section, x: x, y: y, w: w, h: h,
 		fontRole: role,
 	})
 	if a.ctlByHwnd == nil {
@@ -670,28 +652,34 @@ func (a *launcherApp) register(hwnd uintptr, section int) uintptr {
 	return hwnd
 }
 
-func (a *launcherApp) trackAlways(hwnd uintptr) uintptr {
-	a.register(hwnd, -1)
+func (a *launcherApp) trackAlways(hwnd uintptr, x, y, w, h int32) uintptr {
+	a.register(hwnd, -1, x, y, w, h)
 	a.ctls[len(a.ctls)-1].visible = true // sidebar tworzony z wsVisible
 	return hwnd
 }
 
-func (a *launcherApp) addCard(section int, x, y, w, h int32, accent bool) {
-	a.cards = append(a.cards, cardSpec{section, x, y, w, h, accent})
-}
-
-// layoutControls skaluje cały układ projektowy do rozmiaru okna.
-// Dzięki temu interfejs zachowuje proporcje przy zmianie rozmiaru
-// i na monitorach o innym DPI, zamiast przycinać polskie etykiety.
+// layoutControls skaluje układ projektowy do rozmiaru okna, ale rusza
+// tylko widoczne kontrolki bieżącej sekcji i sidebara. Żadnego
+// RedrawWindow całego okna: MoveWindow z repaintem tylko dla kontrolek,
+// które faktycznie zmieniły prostokąt.
 func (a *launcherApp) layoutControls(clientW, clientH int32) {
 	if a == nil || a.building || clientW <= 0 || clientH <= 0 {
 		return
 	}
-	if clientW == a.layoutW && clientH == a.layoutH && !a.layoutDirty {
+	needsLayout := clientW != a.layoutW || clientH != a.layoutH
+	if !needsLayout {
+		for i := range a.ctls {
+			c := &a.ctls[i]
+			if (c.section == -1 || c.section == a.section) && !c.laidOut {
+				needsLayout = true
+				break
+			}
+		}
+	}
+	if !needsLayout {
 		return
 	}
 	a.layoutW, a.layoutH = clientW, clientH
-	a.layoutDirty = false
 	scaleX := float64(clientW) / designW
 	scaleY := float64(clientH) / designH
 	scale := scaleX
@@ -720,7 +708,9 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 		uiScale = scale
 		createFonts()
 		for _, c := range a.ctls {
-			sendMessage(c.hwnd, wmSetFont, fontForRole(c.fontRole), 0)
+			if c.section == -1 || c.section == a.section {
+				sendMessage(c.hwnd, wmSetFont, fontForRole(c.fontRole), 0)
+			}
 		}
 		for _, old := range oldFonts {
 			if old != 0 {
@@ -728,7 +718,6 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 			}
 		}
 	}
-	moved := 0
 	for i := range a.ctls {
 		c := &a.ctls[i]
 		if c.section != -1 && c.section != a.section {
@@ -745,16 +734,14 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 			h = 1
 		}
 		if c.laidOut && c.lastX == x && c.lastY == y && c.lastW == w && c.lastH == h {
-			continue // bez zmian — zero wywołań Win32 i repaintów
+			if fontScaleChanged && c.visible {
+				proc(user32, "InvalidateRect").Call(c.hwnd, 0, 0)
+			}
+			continue
 		}
 		c.lastX, c.lastY, c.lastW, c.lastH, c.laidOut = x, y, w, h, true
-		// Repaint=0: jedno wspólne odmalowanie na końcu zamiast per kontrolka.
 		proc(user32, "MoveWindow").Call(c.hwnd,
-			uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0)
-		moved++
-	}
-	if moved > 0 || fontScaleChanged {
-		proc(user32, "RedrawWindow").Call(a.hwnd, 0, 0, 0x0185)
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h), 1)
 	}
 }
 
@@ -783,48 +770,50 @@ func (a *launcherApp) scaledRect(x, y, w, h int32) rect {
 
 func (a *launcherApp) setStatus(text string) { setText(a.statusLabel, text) }
 
+// switchSection buduje sekcję leniwie przy pierwszym wejściu, układa
+// tylko jej kontrolki i przełącza widoczność wyłącznie tych, które się
+// zmieniają. Bez InvalidateRect/RedrawWindow całego okna.
 func (a *launcherApp) switchSection(section int) {
-	changed := a.section != section
-	oldSection := a.section
+	if section < 0 || section >= secCount {
+		return
+	}
+	changed := a.section != section || !a.sectionBuilt[section]
 	a.section = section
+	a.ensureSection(section)
 	if changed {
 		diagInfo("ui", "sekcja: %s", sectionPlainNames[section])
 		diagSetOp("sekcja:" + sectionPlainNames[section])
-		a.layoutDirty = true
+		for i, btn := range a.navBtns {
+			if i == section {
+				setText(btn, "▶ "+sectionNames[i])
+			} else {
+				setText(btn, sectionNames[i])
+			}
+		}
 		if a.layoutW > 0 && a.layoutH > 0 {
 			a.layoutControls(a.layoutW, a.layoutH)
 		}
-	}
-	// Pokazujemy/ukrywamy tylko kontrolki, których widoczność się zmienia
-	// (wcześniej ~150 wywołań ShowWindow przy każdej zmianie sekcji).
-	for i := range a.ctls {
-		c := &a.ctls[i]
-		want := c.section == -1 || c.section == section
-		if c.visible != want {
-			c.visible = want
-			showWindow(c.hwnd, want)
-		}
-	}
-	if changed {
-		for _, idx := range []int{oldSection, section} {
-			if idx >= 0 && idx < len(a.navBtns) {
-				proc(user32, "InvalidateRect").Call(a.navBtns[idx], 0, 1)
+		for i := range a.ctls {
+			c := &a.ctls[i]
+			want := c.section == -1 || c.section == section
+			if c.visible != want {
+				c.visible = want
+				showWindow(c.hwnd, want)
 			}
 		}
 	}
-	// ERASE + ALLCHILDREN: samo InvalidateRect rodzica potrafi pod Wine
-	// zamalować dzieci tłem, jeśli nie zostaną ponownie odmalowane.
-	proc(user32, "RedrawWindow").Call(a.hwnd, 0, 0, 0x0185)
-	if section == secMods && a.modsDirty {
-		a.refreshModsAndPacks()
-	}
-	if section == secGameSettings && a.gameDirty {
-		a.refreshGameSettings()
-	}
-	if section == secServers {
+	switch section {
+	case secMods:
+		if a.modsDirty {
+			a.refreshModsAndPacks()
+		}
+	case secGameSettings:
+		if a.gameDirty {
+			a.refreshGameSettings()
+		}
+	case secServers:
 		a.refreshServers(false)
-	}
-	if section == secLogs {
+	case secLogs:
 		a.refreshOwnLog()
 	}
 }
@@ -836,13 +825,15 @@ func (a *launcherApp) postToUI(after func(msg string, err error)) {
 	proc(user32, "PostMessageW").Call(a.hwnd, wmJobDone, 0, 0)
 }
 
+// updateBusyUI: samo odświeżanie statusu w tle nigdy nie blokuje GRAJ
+// ani przycisku odświeżania — znana instancja z cache ma działać od razu.
 func (a *launcherApp) updateBusyUI() {
 	if a.playBtn != 0 {
 		if a.gameRunning {
 			setText(a.playBtn, "URUCHAMIANIE…")
 			enableWindow(a.playBtn, false)
-		} else if a.loading || a.busy {
-			setText(a.playBtn, "ŁADOWANIE…")
+		} else if a.busy {
+			setText(a.playBtn, "PRACUJĘ…")
 			enableWindow(a.playBtn, false)
 		} else {
 			setText(a.playBtn, "GRAJ")
@@ -850,7 +841,7 @@ func (a *launcherApp) updateBusyUI() {
 		}
 	}
 	if a.refreshBtn != 0 {
-		enableWindow(a.refreshBtn, !a.loading && !a.busy && !a.gameRunning)
+		enableWindow(a.refreshBtn, !a.busy && !a.gameRunning)
 	}
 }
 
@@ -971,10 +962,43 @@ func (a *launcherApp) selectedInstance() (InstanceCandidate, bool) {
 	return InstanceCandidate{}, false
 }
 
+// saveSettings zapisuje ustawienia asynchronicznie i łączy szybkie
+// kolejne zapisy w jeden — wątek UI nie czeka na dysk przy odświeżaniu.
 func (a *launcherApp) saveSettings() {
 	a.settings.HorizonCLIPath = a.cli
+	snapshot := a.settings
+	a.settingsSaveMu.Lock()
+	a.settingsSavePending = &snapshot
+	if a.settingsSaving {
+		a.settingsSaveMu.Unlock()
+		return
+	}
+	a.settingsSaving = true
+	a.settingsSaveMu.Unlock()
+	guardGo("ustawienia:zapis", func() {
+		for {
+			a.settingsSaveMu.Lock()
+			pending := a.settingsSavePending
+			a.settingsSavePending = nil
+			if pending == nil {
+				a.settingsSaving = false
+				a.settingsSaveMu.Unlock()
+				return
+			}
+			a.settingsSaveMu.Unlock()
+			if err := saveLauncherSettings(a.settingsFile, *pending); err != nil {
+				diagError("ustawienia", "zapis ustawień nieudany: %v", err)
+			}
+		}
+	}, nil)
+}
+
+// flushSettingsSave domyka zapis przy zamykaniu okna (jeden zapis,
+// serializowany z zapisem asynchronicznym przez settingsWriteMu).
+func (a *launcherApp) flushSettingsSave() {
+	a.settings.HorizonCLIPath = a.cli
 	if err := saveLauncherSettings(a.settingsFile, a.settings); err != nil {
-		diagError("ustawienia", "zapis ustawień nieudany: %v", err)
+		diagError("ustawienia", "końcowy zapis ustawień nieudany: %v", err)
 	}
 }
 
@@ -992,7 +1016,7 @@ func (a *launcherApp) label(section int, text string, x, y, w, h int32, bold boo
 	} else {
 		setFont(hwnd, fontNormal)
 	}
-	return a.register(hwnd, section)
+	return a.register(hwnd, section, x, y, w, h)
 }
 
 func (a *launcherApp) title(section int, text string) {
@@ -1005,15 +1029,16 @@ func (a *launcherApp) title(section int, text string) {
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleTitle
 }
 
+// button tworzy standardowy przycisk Win32. Zero owner-draw, gradientów
+// i hover — Windows rysuje go sam i ruch myszy niczego nie odmalowuje.
 func (a *launcherApp) button(section int, text string, x, y, w, h int32, id int) uintptr {
-	hwnd := createWindowEx(0, "BUTTON", text,
-		wsChild|wsTabStop|bsOwnerDraw, x, y, w, h, a.hwnd, uintptr(id))
-	setFont(hwnd, fontNav)
-	if a.buttonSet == nil {
-		a.buttonSet = map[uintptr]bool{}
+	style := uint32(wsChild | wsTabStop | bsPushButton)
+	if id == idPlay {
+		style = wsChild | wsTabStop | bsDefPushButton
 	}
-	a.buttonSet[hwnd] = true
-	return a.register(hwnd, section)
+	hwnd := createWindowEx(0, "BUTTON", text, style, x, y, w, h, a.hwnd, uintptr(id))
+	setFont(hwnd, fontNav)
+	return a.register(hwnd, section, x, y, w, h)
 }
 
 func (a *launcherApp) edit(section int, x, y, w, h int32, multiline, readonly bool) uintptr {
@@ -1026,7 +1051,7 @@ func (a *launcherApp) edit(section int, x, y, w, h int32, multiline, readonly bo
 	}
 	hwnd := createWindowEx(0, "EDIT", "", style, x, y, w, h, a.hwnd, 0)
 	setFont(hwnd, fontNormal)
-	return a.register(hwnd, section)
+	return a.register(hwnd, section, x, y, w, h)
 }
 
 func (a *launcherApp) combo(section int, x, y, w int32, id int) uintptr {
@@ -1034,7 +1059,7 @@ func (a *launcherApp) combo(section int, x, y, w int32, id int) uintptr {
 		wsChild|wsTabStop|cbsDropDownList|cbsHasStrings,
 		x, y, w, 240, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
-	return a.register(hwnd, section)
+	return a.register(hwnd, section, x, y, w, 32)
 }
 
 func (a *launcherApp) list(section int, x, y, w, h int32, id int) uintptr {
@@ -1042,14 +1067,14 @@ func (a *launcherApp) list(section int, x, y, w, h int32, id int) uintptr {
 		wsChild|wsVScroll|wsTabStop|lbsNotify,
 		x, y, w, h, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
-	return a.register(hwnd, section)
+	return a.register(hwnd, section, x, y, w, h)
 }
 
 func (a *launcherApp) check(section int, text string, x, y, w int32, id int) uintptr {
 	hwnd := createWindowEx(0, "BUTTON", text,
 		wsChild|wsTabStop|bsAutoCheckbox, x, y, w, 26, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
-	return a.register(hwnd, section)
+	return a.register(hwnd, section, x, y, w, 26)
 }
 
 var lastFillSignature = map[uintptr]uint64{}
@@ -1071,6 +1096,12 @@ func fillSignature(items []string, selected int) uint64 {
 }
 
 func fillCombo(hwnd uintptr, items []string, selected int) {
+	if hwnd == 0 {
+		return // sekcja jeszcze niezbudowana (leniwe GUI)
+	}
+	if len(items) > 300 {
+		items = items[:300]
+	}
 	sig := fillSignature(items, selected) ^ 0xC0B0
 	if lastFillSignature[hwnd] == sig {
 		return
@@ -1090,10 +1121,20 @@ func fillCombo(hwnd uintptr, items []string, selected int) {
 }
 
 func comboSel(hwnd uintptr) int {
+	if hwnd == 0 {
+		return -1
+	}
 	return int(sendMessage(hwnd, cbGetCurSel, 0, 0))
 }
 
 func fillList(hwnd uintptr, items []string) {
+	if hwnd == 0 {
+		return // sekcja jeszcze niezbudowana (leniwe GUI)
+	}
+	if len(items) > 500 {
+		items = append(append([]string(nil), items[:500]...),
+			"(pokazano pierwsze 500 pozycji)")
+	}
 	sig := fillSignature(items, 0) ^ 0x1157
 	if lastFillSignature[hwnd] == sig {
 		return
@@ -1110,6 +1151,9 @@ func fillList(hwnd uintptr, items []string) {
 }
 
 func listSel(hwnd uintptr) int {
+	if hwnd == 0 {
+		return -1
+	}
 	return int(sendMessage(hwnd, lbGetCurSel, 0, 0))
 }
 

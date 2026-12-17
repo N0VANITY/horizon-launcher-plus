@@ -19,7 +19,7 @@ func makeZip(t *testing.T, path string, files map[string][]byte) string {
 }
 
 func fabricMeta(id string, extra string) []byte {
-	return []byte(`{"schemaVersion":1,"id":"` + id + `","version":"1.2.3",` +
+	return []byte(`{"schemaVersion":1,"id":"` + id + `","version":"1.3.0",` +
 		`"name":"Test Mod","license":"MIT"` + extra + `}`)
 }
 
