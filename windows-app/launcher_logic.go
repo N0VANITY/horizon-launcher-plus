@@ -30,7 +30,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.4.2"
+const launcherVersion = "1.4.3"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
@@ -509,29 +509,62 @@ type AccountInfo struct {
 
 // parseAccounts wyciąga konta z wyjścia `account list` (JSON lub tekst).
 // Nigdy nie zwraca tokenów — CLI ich nie wypisuje, a my ich nie szukamy.
+// Wyjście wyglądające jak JSON nigdy nie spada do parsera tekstowego:
+// wcześniej pretty JSON bez rozpoznanego konta dawał konto o nazwie „{”,
+// które trafiało do cache i awatara profilu.
 func parseAccounts(output string) []AccountInfo {
+	output = strings.TrimSpace(output)
+	if output == "" {
+		return nil
+	}
 	var accounts []AccountInfo
-	var parsed interface{}
-	if json.Unmarshal([]byte(output), &parsed) == nil {
+	seen := map[string]bool{}
+	add := func(acc AccountInfo) {
+		name, ok := validAccountName(acc.Name)
+		if !ok {
+			return
+		}
+		acc.Name = name
+		key := strings.ToLower(name) + "\x00" + acc.UUID
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		accounts = append(accounts, acc)
+	}
+	if strings.HasPrefix(output, "{") || strings.HasPrefix(output, "[") {
+		var parsed interface{}
+		if json.Unmarshal([]byte(output), &parsed) != nil {
+			return nil
+		}
 		var walk func(obj interface{})
 		walk = func(obj interface{}) {
 			switch v := obj.(type) {
 			case map[string]interface{}:
-				name, _ := v["name"].(string)
-				uuid, _ := v["uuid"].(string)
-				if name != "" && (uuid != "" || v["selected"] != nil || v["state"] != nil) {
-					acc := AccountInfo{Name: name, UUID: uuid}
-					if sel, ok := v["selected"].(bool); ok {
-						acc.Selected = sel
-					}
-					if st, ok := v["state"].(string); ok {
-						acc.Status = st
-					}
-					accounts = append(accounts, acc)
+				name := firstJSONString(v, "name", "display_name", "displayName",
+					"username", "user_name", "gamertag", "player_name", "playerName")
+				uuid := firstJSONString(v, "uuid", "id", "account_id", "accountId")
+				_, hasSelected := v["selected"]
+				_, hasCurrent := v["current"]
+				_, hasDefault := v["default"]
+				status := firstJSONString(v, "state", "status")
+				if name != "" && (uuid != "" || hasSelected || hasCurrent ||
+					hasDefault || status != "") {
+					acc := AccountInfo{Name: name, UUID: uuid, Status: status}
+					acc.Selected = jsonBool(v, "selected") || jsonBool(v, "current") ||
+						jsonBool(v, "default") || jsonBool(v, "is_selected") ||
+						jsonBool(v, "isSelected")
+					add(acc)
 					return
 				}
-				for _, child := range v {
-					walk(child)
+				// Deterministyczna kolejność kluczy dla map kont.
+				keys := make([]string, 0, len(v))
+				for k := range v {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					walk(v[k])
 				}
 			case []interface{}:
 				for _, child := range v {
@@ -540,13 +573,21 @@ func parseAccounts(output string) []AccountInfo {
 			}
 		}
 		walk(parsed)
-		if len(accounts) > 0 {
-			return accounts
-		}
+		return accounts
 	}
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
+			continue
+		}
+		if strings.ContainsAny(line, "{}[]") {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if lower == "accounts" || lower == "accounts:" || lower == "konta" ||
+			lower == "konta:" || strings.HasPrefix(lower, "no account") ||
+			strings.HasPrefix(lower, "brak konta") ||
+			strings.HasPrefix(lower, "not signed in") {
 			continue
 		}
 		acc := AccountInfo{}
@@ -554,6 +595,8 @@ func parseAccounts(output string) []AccountInfo {
 			acc.Selected = true
 			line = strings.TrimSpace(strings.TrimPrefix(line, "*"))
 		}
+		line = strings.TrimPrefix(line, "- ")
+		line = strings.TrimPrefix(line, "• ")
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
@@ -562,7 +605,7 @@ func parseAccounts(output string) []AccountInfo {
 		if len(fields) > 1 {
 			acc.Status = strings.Join(fields[1:], " ")
 		}
-		accounts = append(accounts, acc)
+		add(acc)
 	}
 	return accounts
 }

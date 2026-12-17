@@ -24,7 +24,7 @@ func TestClassifyJakub141Log(t *testing.T) {
 	for _, want := range []string{
 		"zawiesiła interfejs", "odświeżania statusu",
 		"nie znalazł też oficjalnego Horizona ani instancji",
-		"1.4.2 poprawiono wątek okna", "Instalacja i aktualizacje",
+		"1.4.3 poprawiono wątek okna", "Instalacja i aktualizacje",
 		"nie wygląda na brak RAM ani winę moda",
 	} {
 		if !strings.Contains(cause.Text(), want) {

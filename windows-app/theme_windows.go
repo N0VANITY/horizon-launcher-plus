@@ -24,6 +24,7 @@ const (
 	dtWordBreak   = 0x00000010
 	dtSingleLine  = 0x00000020
 	dtNoPrefix    = 0x00000800
+	dtCalcRect    = 0x00000400
 	dtEndEllipsis = 0x00008000
 
 	odsSelected     = 0x0001
@@ -121,6 +122,30 @@ func drawText(hdc uintptr, text string, rc rect, format uint32) {
 	proc(user32, "DrawTextW").Call(hdc,
 		uintptr(unsafe.Pointer(utf16Ptr(text))), ^uintptr(0),
 		uintptr(unsafe.Pointer(&rc)), uintptr(format))
+}
+
+// drawTextVCentered centruje tekst wielowierszowy pionowo przez pomiar
+// DT_CALCRECT. Samo DT_VCENTER działa pewnie tylko z DT_SINGLELINE;
+// połączenie DT_VCENTER|DT_WORDBREAK przycinało m.in. „Start / Graj”
+// w sidebarze na zrzucie Jakuba z 1.4.2.
+func drawTextVCentered(hdc uintptr, text string, rc rect, format uint32) {
+	if text == "" {
+		return
+	}
+	format &^= dtVCenter
+	measure := rect{Left: rc.Left, Top: 0, Right: rc.Right, Bottom: 0}
+	proc(gdi32, "SetBkMode").Call(hdc, 1) // TRANSPARENT
+	height, _, _ := proc(user32, "DrawTextW").Call(hdc,
+		uintptr(unsafe.Pointer(utf16Ptr(text))), ^uintptr(0),
+		uintptr(unsafe.Pointer(&measure)), uintptr(format|dtCalcRect))
+	textH := int32(height)
+	if textH <= 0 {
+		textH = measure.Bottom - measure.Top
+	}
+	if avail := rc.Bottom - rc.Top; textH > 0 && textH < avail {
+		rc.Top += (avail - textH) / 2
+	}
+	drawText(hdc, text, rc, format)
 }
 
 func setTextColor(hdc uintptr, color uint32) {
@@ -410,7 +435,7 @@ func paintCard(hwnd, hdc uintptr) {
 		setTextColor(hdc, p.Text)
 		pad := int32(18 * scale)
 		drawText(hdc, title,
-			rect{rc.Left + pad, rc.Top + int32(10*scale), rc.Right - pad, rc.Top + int32(36*scale)},
+			rect{rc.Left + pad, rc.Top + int32(6*scale), rc.Right - pad, rc.Top + int32(32*scale)},
 			dtLeft|dtVCenter|dtSingleLine|dtNoPrefix|dtEndEllipsis)
 		gdiSelect(hdc, oldFont)
 	}
@@ -505,9 +530,16 @@ func drawButtonItem(item *drawItemStruct) {
 
 	// Profil: nazwa wyrównana do prawej, bez ramki.
 	if c.kind == ctlKindProfileName {
+		name, ok := validAccountName(text)
+		if !ok {
+			name = "Profil"
+		}
 		oldFont := gdiSelect(hdc, fontBold)
 		setTextColor(hdc, p.Text)
-		drawText(hdc, text, rc, dtRight|dtVCenter|dtSingleLine|dtNoPrefix|dtEndEllipsis)
+		// Nazwa kończy się przed awatarem z marginesem; awatar jest
+		// osobnym oknem po prawej i nie może jej przykrywać.
+		nameRc := rect{rc.Left, rc.Top, rc.Right - int32(14*scale), rc.Bottom}
+		drawText(hdc, name, nameRc, dtRight|dtVCenter|dtSingleLine|dtNoPrefix|dtEndEllipsis)
 		gdiSelect(hdc, oldFont)
 		return
 	}
@@ -573,9 +605,10 @@ func drawButtonItem(item *drawItemStruct) {
 			int32(22*scale), iconColor)
 		oldFont := gdiSelect(hdc, fontNav)
 		setTextColor(hdc, textColor)
-		drawText(hdc, text,
-			rect{rc.Left + int32(46*scale), rc.Top, rc.Right - int32(8*scale), rc.Bottom},
-			dtLeft|dtVCenter|dtWordBreak|dtNoPrefix)
+		drawTextVCentered(hdc, text,
+			rect{rc.Left + int32(46*scale), rc.Top + int32(3*scale),
+				rc.Right - int32(8*scale), rc.Bottom - int32(3*scale)},
+			dtLeft|dtWordBreak|dtNoPrefix)
 		gdiSelect(hdc, oldFont)
 		if focused {
 			proc(user32, "DrawFocusRect").Call(hdc,
@@ -654,7 +687,7 @@ func drawButtonItem(item *drawItemStruct) {
 		drawSmallIcon(hdc, c.id, rc.Left+int32(28*scale), (rc.Top+rc.Bottom)/2, textColor)
 		textRc.Left += int32(28 * scale)
 	}
-	drawText(hdc, text, textRc, dtCenter|dtVCenter|dtWordBreak|dtNoPrefix)
+	drawTextVCentered(hdc, text, textRc, dtCenter|dtWordBreak|dtNoPrefix)
 	gdiSelect(hdc, oldFont)
 	if focused {
 		proc(user32, "DrawFocusRect").Call(hdc,
@@ -768,8 +801,18 @@ func drawLabelItem(item *drawItemStruct) {
 	if app != nil && item.HwndItem == app.homeStatus {
 		fillRectBrush(hdc, rc, p.Input)
 		oldFont := gdiSelect(hdc, fontNormal)
-		y := rc.Top + int32(12*uiScale)
-		for _, lineText := range strings.Split(strings.ReplaceAll(getText(item.HwndItem), "\r\n", "\n"), "\n") {
+		lines := strings.Split(strings.ReplaceAll(getText(item.HwndItem), "\r\n", "\n"), "\n")
+		lineH := int32(23 * uiScale * userFontScale)
+		if len(lines) > 0 {
+			if fit := (rc.Bottom - rc.Top - int32(12*uiScale)) / int32(len(lines)); fit > 0 && fit < lineH {
+				lineH = fit
+			}
+		}
+		if lineH < 14 {
+			lineH = 14
+		}
+		y := rc.Top + int32(6*uiScale)
+		for _, lineText := range lines {
 			color := p.Text
 			if strings.HasPrefix(lineText, "✓") {
 				color = p.Success
@@ -780,9 +823,9 @@ func drawLabelItem(item *drawItemStruct) {
 			}
 			setTextColor(hdc, color)
 			drawText(hdc, lineText,
-				rect{rc.Left + int32(18*uiScale), y, rc.Right - int32(12*uiScale), y + int32(24*uiScale)},
+				rect{rc.Left + int32(18*uiScale), y, rc.Right - int32(12*uiScale), y + lineH},
 				dtLeft|dtVCenter|dtSingleLine|dtNoPrefix|dtEndEllipsis)
-			y += int32(24 * uiScale)
+			y += lineH
 		}
 		gdiSelect(hdc, oldFont)
 		return
@@ -794,10 +837,11 @@ func drawLabelItem(item *drawItemStruct) {
 	oldFont := gdiSelect(hdc, font)
 	setTextColor(hdc, textColor)
 	format := uint32(dtLeft | dtWordBreak | dtNoPrefix)
-	if rc.Bottom-rc.Top <= int32(28*uiScale) {
-		format |= dtVCenter
+	if rc.Bottom-rc.Top <= int32(30*uiScale) {
+		drawTextVCentered(hdc, getText(item.HwndItem), rc, format)
+	} else {
+		drawText(hdc, getText(item.HwndItem), rc, format)
 	}
-	drawText(hdc, getText(item.HwndItem), rc, format)
 	gdiSelect(hdc, oldFont)
 }
 

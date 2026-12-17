@@ -101,6 +101,14 @@ const (
 
 	swHide = 0
 	swShow = 5
+
+	// SetWindowPos: HWND_TOP/HWND_BOTTOM oraz flagi bez ruszania
+	// geometrii, aktywacji i repaintu całego okna.
+	hwndTop       = 0
+	hwndBottom    = 1
+	swpNoSize     = 0x0001
+	swpNoMove     = 0x0002
+	swpNoActivate = 0x0010
 )
 
 // Kolory (COLORREF = BGR) pochodzą z personalizacji. Owner-draw jest
@@ -541,9 +549,11 @@ const (
 	idSetResetPersonalization = 4813
 	idProfile                 = 4901
 	idProfileAvatar           = 4902
+	idCrashBannerCard         = 4903
 	idCrashCauseShow          = 4904
 	idCrashCauseLogs          = 4905
 	idCrashCauseHide          = 4906
+	idStartBadge              = 4907
 )
 
 // ---------- stan aplikacji ----------
@@ -558,6 +568,11 @@ const (
 	ctlKindBadge
 	ctlKindProfileName
 	ctlKindAvatar
+	ctlKindCombo
+	ctlKindEdit
+	ctlKindList
+	ctlKindCheck
+	ctlKindGroup
 )
 
 type ctl struct {
@@ -705,8 +720,8 @@ func (a *launcherApp) register(hwnd uintptr, section int, x, y, w, h int32) uint
 	if section >= 0 && !raw {
 		y = 140 + int32(float64(y)*0.82+0.5)
 		h = int32(float64(h)*0.92 + 0.5)
-		if h < 18 {
-			h = 18
+		if h < 20 {
+			h = 20
 		}
 	}
 	a.ctls = append(a.ctls, ctl{
@@ -717,7 +732,79 @@ func (a *launcherApp) register(hwnd uintptr, section int, x, y, w, h int32) uint
 		a.ctlByHwnd = map[uintptr]int{}
 	}
 	a.ctlByHwnd[hwnd] = len(a.ctls) - 1
+	if isBackgroundCtlKind(kind) {
+		// Karta/ramka/grupa jest tylko tłem. Natychmiast ląduje pod
+		// istniejącą treścią; applyZOrder po budowie sekcji ustawia
+		// ostateczną, deterministyczną kolejność także dla kontrolek
+		// utworzonych później.
+		setWindowZOrder(hwnd, hwndBottom)
+	}
 	return hwnd
+}
+
+func isBackgroundCtlKind(kind int) bool {
+	return kind == ctlKindCard || kind == ctlKindField || kind == ctlKindGroup
+}
+
+func isCrashBannerID(id int) bool {
+	return id == idCrashBannerCard || id == idCrashCauseShow ||
+		id == idCrashCauseLogs || id == idCrashCauseHide
+}
+
+func setWindowZOrder(hwnd uintptr, insertAfter uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	proc(user32, "SetWindowPos").Call(hwnd, insertAfter, 0, 0, 0, 0,
+		swpNoSize|swpNoMove|swpNoActivate)
+}
+
+// applyZOrder naprawia przyczynę pustych kart z 1.4.2. Karty i ramki
+// pól są osobnymi oknami dziecięcymi z nieprzezroczystym tłem; bez
+// jawnej kolejności Z wcześniej utworzona karta potrafiła przykryć
+// etykiety, combo i przyciski utworzone po niej.
+//
+// Kolejność od wierzchu: treść w odwrotnej kolejności tworzenia
+// (baner crasha i awatar na górze), potem tła w odwrotnej kolejności
+// tworzenia (karta banera nad trzecią kartą, ramki nad kartami,
+// ale zawsze pod treścią). Bez repaintu całego okna i bez timera.
+func (a *launcherApp) applyZOrder() {
+	if a == nil || a.hwnd == 0 {
+		return
+	}
+	for i := len(a.ctls) - 1; i >= 0; i-- {
+		if isBackgroundCtlKind(a.ctls[i].kind) {
+			setWindowZOrder(a.ctls[i].hwnd, hwndBottom)
+		}
+	}
+	for i := range a.ctls {
+		if !isBackgroundCtlKind(a.ctls[i].kind) {
+			setWindowZOrder(a.ctls[i].hwnd, hwndTop)
+		}
+	}
+}
+
+// applyVisibility pokazuje dokładnie bieżącą sekcję (i baner tylko na
+// Starcie, gdy jest włączony), niezależnie od tego, czy switchSection
+// uznał przełączenie za „zmianę”. To naprawia pierwszy Start: kontrolki
+// powstają bez WS_VISIBLE, a section/sectionBuilt już wskazywały Start,
+// więc stara ścieżka changed=false niczego nie pokazywała.
+func (a *launcherApp) applyVisibility() {
+	if a == nil {
+		return
+	}
+	for i := range a.ctls {
+		c := &a.ctls[i]
+		want := c.section == -1 || c.section == a.section
+		if isCrashBannerID(c.id) {
+			want = a.crashBanner && a.section == secStart
+		}
+		if c.visible != want {
+			c.visible = want
+			showWindow(c.hwnd, want)
+		}
+	}
+	a.applyZOrder()
 }
 
 func (a *launcherApp) trackAlways(hwnd uintptr, x, y, w, h int32) uintptr {
@@ -785,6 +872,16 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 		// stare uchwyty fontów są zaraz usuwane.
 		for _, c := range a.ctls {
 			sendMessage(c.hwnd, wmSetFont, fontForRole(c.fontRole), 0)
+			if c.kind == ctlKindCombo {
+				sendMessage(c.hwnd, cbSetItemHeight, ^uintptr(0),
+					uintptr(int32(30*scale*userFontScale+0.5)))
+				sendMessage(c.hwnd, cbSetItemHeight, 0,
+					uintptr(int32(28*scale*userFontScale+0.5)))
+			}
+			if c.kind == ctlKindList {
+				sendMessage(c.hwnd, lbSetItemHeight, 0,
+					uintptr(int32(28*scale*userFontScale+0.5)))
+			}
 		}
 		for _, old := range oldFonts {
 			if old != 0 {
@@ -814,9 +911,27 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 			continue
 		}
 		c.lastX, c.lastY, c.lastW, c.lastH, c.laidOut = x, y, w, h, true
+		windowH := h
+		if c.kind == ctlKindCombo {
+			// Wysokość okna combo obejmuje listę rozwijaną. Projektowe
+			// 36 px to tylko zamknięte pole; MoveWindow na 36 px
+			// przycinał dropdown. Zostawiamy miejsce na listę.
+			windowH = h + int32(244*scale+0.5)
+			sendMessage(c.hwnd, cbSetItemHeight, ^uintptr(0),
+				uintptr(int32(30*scale*userFontScale+0.5)))
+			sendMessage(c.hwnd, cbSetItemHeight, 0,
+				uintptr(int32(28*scale*userFontScale+0.5)))
+		}
+		if c.kind == ctlKindList {
+			sendMessage(c.hwnd, lbSetItemHeight, 0,
+				uintptr(int32(28*scale*userFontScale+0.5)))
+		}
 		proc(user32, "MoveWindow").Call(c.hwnd,
-			uintptr(x), uintptr(y), uintptr(w), uintptr(h), 1)
+			uintptr(x), uintptr(y), uintptr(w), uintptr(windowH), 1)
 	}
+	// MoveWindow potrafi zmienić kolejność Z; po każdym layoucie
+	// przywracamy karty/ramki pod treść.
+	a.applyZOrder()
 }
 
 // designPoint przelicza punkt klienta okna na współrzędne projektowe.
@@ -844,9 +959,60 @@ func (a *launcherApp) scaledRect(x, y, w, h int32) rect {
 
 func (a *launcherApp) setStatus(text string) { setText(a.statusLabel, text) }
 
+func isTabStopKind(kind int) bool {
+	switch kind {
+	case ctlKindButton, ctlKindNav, ctlKindProfileName, ctlKindCombo,
+		ctlKindEdit, ctlKindList, ctlKindCheck:
+		return true
+	default:
+		return false
+	}
+}
+
+// focusNextControl obsługuje Tab/Shift+Tab bez IsDialogMessage, które
+// mogłoby przejmować strzałki list/combo i Enter w edytorach. Focus
+// chodzi tylko po widocznych kontrolkach bieżącej sekcji i sidebara.
+func (a *launcherApp) focusNextControl(reverse bool) bool {
+	if a == nil {
+		return false
+	}
+	var stops []uintptr
+	for _, c := range a.ctls {
+		if c.visible && isTabStopKind(c.kind) {
+			stops = append(stops, c.hwnd)
+		}
+	}
+	if len(stops) == 0 {
+		return false
+	}
+	focus, _, _ := proc(user32, "GetFocus").Call()
+	idx := -1
+	for i, hwnd := range stops {
+		if hwnd == focus {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		if reverse {
+			idx = len(stops) - 1
+		} else {
+			idx = 0
+		}
+	} else if reverse {
+		idx = (idx - 1 + len(stops)) % len(stops)
+	} else {
+		idx = (idx + 1) % len(stops)
+	}
+	proc(user32, "SetFocus").Call(stops[idx])
+	return true
+}
+
 // switchSection buduje sekcję leniwie przy pierwszym wejściu, układa
-// tylko jej kontrolki i przełącza widoczność wyłącznie tych, które się
-// zmieniają. Bez InvalidateRect/RedrawWindow całego okna.
+// tylko jej kontrolki i zawsze stosuje widoczność oraz kolejność Z.
+// Także gdy section już równa się celowi (pierwszy Start po budowie):
+// kontrolki powstają ukryte i muszą zostać jawnie pokazane. Bez
+// InvalidateRect/RedrawWindow całego okna i bez timera hover.
 func (a *launcherApp) switchSection(section int) {
 	if section < 0 || section >= secCount {
 		return
@@ -860,19 +1026,15 @@ func (a *launcherApp) switchSection(section int) {
 		for _, btn := range a.navBtns {
 			proc(user32, "InvalidateRect").Call(btn, 0, 0)
 		}
-		if a.layoutW > 0 && a.layoutH > 0 {
-			a.layoutControls(a.layoutW, a.layoutH)
-		}
-		for i := range a.ctls {
-			c := &a.ctls[i]
-			want := c.section == -1 || c.section == section
-			if isCrashBannerID(c.id) {
-				want = a.crashBanner && section == secStart
-			}
-			if c.visible != want {
-				c.visible = want
-				showWindow(c.hwnd, want)
-			}
+	}
+	if a.layoutW > 0 && a.layoutH > 0 {
+		a.layoutControls(a.layoutW, a.layoutH)
+	}
+	a.applyVisibility()
+	if focus, _, _ := proc(user32, "GetFocus").Call(); focus != 0 {
+		if idx, ok := a.ctlByHwnd[focus]; ok && idx < len(a.ctls) &&
+			!a.ctls[idx].visible && section < len(a.navBtns) {
+			proc(user32, "SetFocus").Call(a.navBtns[section])
 		}
 	}
 	switch section {
@@ -1116,7 +1278,8 @@ func (a *launcherApp) title(section int, text string) {
 }
 
 // group tworzy zaokrągloną kartę (własna klasa, statyczny WM_PAINT).
-// Powstaje przed kontrolkami w środku, więc te są wyżej w kolejności Z.
+// Karta jest tłem: register/applyZOrder trzymają ją pod treścią,
+// niezależnie od kolejności tworzenia okien dziecięcych.
 func (a *launcherApp) group(section int, text string, x, y, w, h int32) uintptr {
 	hwnd := createWindowEx(0, cardClassName, text, wsChild,
 		x, y, w, h, a.hwnd, 0)
@@ -1184,6 +1347,7 @@ func (a *launcherApp) edit(section int, x, y, w, h int32, multiline, readonly bo
 	hwnd := createWindowEx(0, "EDIT", "", style, x, y, w, h, a.hwnd, 0)
 	setFont(hwnd, fontNormal)
 	applyDarkControlTheme(hwnd)
+	nextCtlKind = ctlKindEdit
 	nextCtlRaw = raw
 	return a.register(hwnd, section, x, y, w, h)
 }
@@ -1198,6 +1362,7 @@ func (a *launcherApp) combo(section int, x, y, w int32, id int) uintptr {
 	applyDarkControlTheme(hwnd)
 	sendMessage(hwnd, cbSetItemHeight, ^uintptr(0), 30)
 	sendMessage(hwnd, cbSetItemHeight, 0, 28)
+	nextCtlKind = ctlKindCombo
 	nextCtlID = id
 	nextCtlRaw = raw
 	return a.register(hwnd, section, x, y, w, 36)
@@ -1221,7 +1386,8 @@ func (a *launcherApp) list(section int, x, y, w, h int32, id int) uintptr {
 		x, y, w, h, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
 	applyDarkControlTheme(hwnd)
-	sendMessage(hwnd, lbSetItemHeight, 0, 26)
+	sendMessage(hwnd, lbSetItemHeight, 0, 28)
+	nextCtlKind = ctlKindList
 	nextCtlID = id
 	nextCtlRaw = raw
 	return a.register(hwnd, section, x, y, w, h)
@@ -1231,7 +1397,7 @@ func (a *launcherApp) check(section int, text string, x, y, w int32, id int) uin
 	hwnd := createWindowEx(0, "BUTTON", text,
 		wsChild|wsTabStop|bsAutoCheckbox, x, y, w, 26, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNormal)
-	nextCtlKind = ctlKindLabel
+	nextCtlKind = ctlKindCheck
 	nextCtlID = id
 	return a.register(hwnd, section, x, y, w, 26)
 }

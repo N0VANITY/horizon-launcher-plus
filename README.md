@@ -1,17 +1,17 @@
-# Horizon Launcher Plus 1.4.2 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.4.3 — pełny polski launcher Horizona
 
 ## Pobieranie
 
-Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.2**
+Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.3**
 jest przekazywany bezpośrednio jako plik do pobrania, a po zmianie
 pliku `VERSION` automatyczny workflow GitHub Actions buduje go
-i publikuje w zakładce **Releases** jako **v1.4.2**.
+i publikuje w zakładce **Releases** jako **v1.4.3**.
 Program jest niepodpisany, więc SmartScreen może pokazać ostrzeżenie:
 „Więcej informacji → Uruchom mimo to". To główny punkt wejścia do gry:
 start, instalacja, instancje, wersje, mody i paczki, ustawienia widoku,
 serwery, logi i ustawienia launchera w jednym polskim interfejsie.
 
-Wersja 1.4.2 zachowuje odwzorowany w 1.4.0 referencyjny wygląd podany przez Jakuba:
+Wersja 1.4.3 zachowuje odwzorowany w 1.4.0 referencyjny wygląd podany przez Jakuba:
 ciemne granatowe okno z fioletową mgławicą i gwiazdkami, nagłówek
 **HORIZON LAUNCHER**, profil użytkownika (nazwa wybranego konta
 Microsoft i okrągły awatar z inicjałem) w prawym górnym rogu, sidebar
@@ -30,6 +30,19 @@ fioletu; świadomie inny motyw jest zachowany. Tło z mgławicą jest
 generowane raz do cache bitmapy, karty i przyciski rysują się tylko
 przy własnym odmalowaniu — bez animacji, timera hover i repaintu przy
 ruchu myszy, żeby nie mrugać na słabym laptopie.
+
+Wersja 1.4.3 naprawia puste wnętrza kart ze zrzutu 1.4.2. Karty i ramki
+pól są osobnymi oknami Win32 z nieprzezroczystym tłem i bez jawnej
+kolejności Z przykrywały etykiety, combo, edity, listy i przyciski
+utworzone po nich; dodatkowo pierwszy Start mógł nie zostać jawnie
+pokazany, bo kontrolki powstają ukryte, a przełączenie na już wybrany
+Start było traktowane jako brak zmiany. Teraz karty/ramki zawsze są pod
+treścią, Start pokazuje się przy starcie, przełączanie wszystkich
+dziewięciu sekcji zachowuje widoczność, baner poprzedniej awarii jest nad
+trzecią kartą tylko gdy widoczny, combo ma miejsce na listę rozwijaną,
+sidebar centruje tekst bez przycinania, a profil odrzuca techniczne
+nazwy z JSON/cache (np. samo „{”) i pokazuje „Profil”/„Niezalogowany”
+z sensownym inicjałem. Okno dopasowuje się też do mniejszego ekranu.
 
 Wersja 1.4.2 naprawia zawieszanie interfejsu po starcie wykryte w teście
 1.4.1 na Windows Jakuba (okno otwierało się, ale watchdog zgłaszał brak

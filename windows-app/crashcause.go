@@ -128,15 +128,15 @@ func classifyCrashCause(text string) crashCause {
 				Title:  "Poprzednia wersja zawiesiła interfejs po starcie",
 				What:   "okno otworzyło się, ale podczas odświeżania statusu przestało odpowiadać i sesja nie zamknęła się czysto. Launcher nie znalazł też oficjalnego Horizona ani instancji.",
 				Cause:  "wątek okna nie był przypięty do wątku komunikatów Windows, a brak Horizona nie był obsłużony jako spokojny status. To nie wygląda na brak RAM ani winę moda.",
-				Action: "w wersji 1.4.2 poprawiono wątek okna i obsługę braku Horizona. Jeśli status pokaże brak Horizona, zainstaluj go w sekcji „Instalacja i aktualizacje”.",
+				Action: "w wersji 1.4.3 poprawiono wątek okna i obsługę braku Horizona. Jeśli status pokaże brak Horizona, zainstaluj go w sekcji „Instalacja i aktualizacje”.",
 			}
 		}
 		return crashCause{
 			Kind:   "ui-zawis",
 			Title:  "Interfejs launchera zawiesił się",
 			What:   "okno przestało odpowiadać podczas pracy, najczęściej przy odświeżaniu statusu albo starcie.",
-			Cause:  "wątek okna nie przetwarzał komunikatów Windows; w 1.4.2 wątek UI jest przypięty do wątku komunikatów.",
-			Action: "uruchom wersję 1.4.2 i poczekaj kilka sekund po starcie. Jeśli zawis wróci, wyślij raport z logów.",
+			Cause:  "wątek okna nie przetwarzał komunikatów Windows; w 1.4.3 wątek UI jest przypięty do wątku komunikatów.",
+			Action: "uruchom wersję 1.4.3 i poczekaj kilka sekund po starcie. Jeśli zawis wróci, wyślij raport z logów.",
 		}
 	case containsAny(lower,
 		"cli=false", "nie znaleziono oficjalnego launchera",

@@ -458,30 +458,38 @@ func formatHomeStatus(d homeStatusData) string {
 	} else {
 		b.WriteString("! Nie znaleziono oficjalnego Horizona — zainstaluj go w sekcji Instalacja\n")
 	}
-	if d.InstanceName != "" {
-		fmt.Fprintf(&b, "✓ Instancja: %s\n", d.InstanceName)
-	} else {
-		b.WriteString("! Instancja: brak — otwórz oficjalny Horizon i utwórz instancję\n")
-	}
 	version := d.Version
 	if version == "" {
 		version = "najnowsza (auto)"
 	}
-	fmt.Fprintf(&b, "• Wersja gry: %s\n", version)
-	if d.AccountName != "" {
-		fmt.Fprintf(&b, "✓ Konto Microsoft: %s\n", d.AccountName)
+	if d.InstanceName != "" {
+		fmt.Fprintf(&b, "✓ Instancja: %s  •  Wersja gry: %s\n", d.InstanceName, version)
+	} else {
+		fmt.Fprintf(&b, "! Instancja: brak — utwórz ją w oficjalnym Horizonie  •  Wersja gry: %s\n", version)
+	}
+	if accountName, ok := validAccountName(d.AccountName); ok {
+		fmt.Fprintf(&b, "✓ Konto Microsoft: %s\n", accountName)
 	} else if d.AccountKnown {
 		b.WriteString("! Konto Microsoft: zaloguj się przyciskiem poniżej\n")
 	} else {
 		b.WriteString("• Konto Microsoft: sprawdzam…\n")
 	}
-	if d.ScanKnown {
-		fmt.Fprintf(&b, "• Widok: render %d, LOD %d, modów: %d\n", d.Render, d.LOD, d.Mods)
+	// Karta statusu ma miejsce na cztery linie. Łączymy widok/zoom i
+	// odświeżanie w ostatniej linii zamiast dokładać kolejne, które
+	// wychodziły poza kartę przy większej czcionce.
+	switch {
+	case d.Loading && d.ScanKnown:
+		fmt.Fprintf(&b, "• Odświeżam status w tle…  •  Widok: render %d, LOD %d, modów: %d",
+			d.Render, d.LOD, d.Mods)
+	case d.Loading:
+		b.WriteString("• Odświeżam status w tle…")
+	case d.ScanKnown:
+		fmt.Fprintf(&b, "• Widok: render %d, LOD %d, modów: %d  •  Zoom: %s (C + kółko)",
+			d.Render, d.LOD, d.Mods, zoomMaxLabel(d.ZoomMax))
+	default:
+		fmt.Fprintf(&b, "• Zoom: %s. Przytrzymaj C i kręć kółkiem myszy.",
+			zoomMaxLabel(d.ZoomMax))
 	}
-	if d.Loading {
-		b.WriteString("• Odświeżam status w tle…\n")
-	}
-	fmt.Fprintf(&b, "\nZoom: %s. Przytrzymaj C i kręć kółkiem myszy.", zoomMaxLabel(d.ZoomMax))
 	return b.String()
 }
 
@@ -582,9 +590,9 @@ func statusCacheFromSettings(settings LauncherSettings) (
 			IsMain: sanitizeCLIInstanceName(settings.SelectedInstanceCLI) == "Horizon",
 		})
 	}
-	account := strings.TrimSpace(settings.CachedAccount)
+	account, _ := validAccountName(settings.CachedAccount)
 	if account == "" {
-		account = strings.TrimSpace(settings.SelectedAccount)
+		account, _ = validAccountName(settings.SelectedAccount)
 	}
 	if account != "" {
 		accounts = []AccountInfo{{Name: account, Selected: true}}
@@ -612,12 +620,19 @@ func updateStatusCache(settings *LauncherSettings,
 	account := ""
 	for _, acc := range accounts {
 		if acc.Selected || acc.Name == settings.SelectedAccount {
-			account = acc.Name
-			break
+			if name, ok := validAccountName(acc.Name); ok {
+				account = name
+				break
+			}
 		}
 	}
-	if account == "" && len(accounts) > 0 {
-		account = accounts[0].Name
+	if account == "" {
+		for _, acc := range accounts {
+			if name, ok := validAccountName(acc.Name); ok {
+				account = name
+				break
+			}
+		}
 	}
 	trimmedVersions := versions
 	if len(trimmedVersions) > 20 {

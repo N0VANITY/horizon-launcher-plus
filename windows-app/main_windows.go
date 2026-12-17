@@ -326,9 +326,12 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintp
 	case wmGetMinMaxInfo:
 		info := (*minMaxInfo)(unsafe.Pointer(lparam))
 		dpi := windowDPI(hwnd)
+		// Nie wymuszamy pełnych 1220×840: na słabszym laptopie z
+		// ekranem 1366×768 okno wychodziłoby poza ekran. Layout
+		// skaluje się do ok. 980×675 bez utraty kontrolek.
 		info.MinTrackSize = point{
-			int32(float64(designW)*float64(dpi)/96 + 0.5),
-			int32(float64(designH)*float64(dpi)/96 + 0.5),
+			int32(980*float64(dpi)/96 + 0.5),
+			int32(675*float64(dpi)/96 + 0.5),
 		}
 		return 0
 	case wmEraseBkgnd:
@@ -644,6 +647,7 @@ func (a *launcherApp) applyPersonalization() {
 	if a.hwnd != 0 {
 		applyTitleBarTheme(a.hwnd)
 		applyWindowOpacity(a.hwnd, a.settings)
+		a.applyZOrder()
 		proc(user32, "InvalidateRect").Call(a.hwnd, 0, 1)
 		for _, c := range a.ctls {
 			applyDarkControlTheme(c.hwnd)
@@ -751,15 +755,32 @@ func main() {
 	}
 	winW := int32(float64(designW)*uiScale + 0.5)
 	winH := int32(float64(designH)*uiScale + 0.5)
-	screenW, _, _ := proc(user32, "GetSystemMetrics").Call(0)
-	screenH, _, _ := proc(user32, "GetSystemMetrics").Call(1)
-	winX := (int32(screenW) - winW) / 2
-	winY := (int32(screenH) - winH) / 2
-	if winX < 0 {
-		winX = 0
+	// Dopasuj startowe okno do obszaru roboczego (bez paska zadań),
+	// zachowując proporcje. Inaczej na ekranie 1366×768 dolna karta
+	// Startu lądowała poza ekranem.
+	work := rect{0, 0, designW, designH}
+	if r, _, _ := proc(user32, "SystemParametersInfoW").Call(0x0030, 0,
+		uintptr(unsafe.Pointer(&work)), 0); r == 0 {
+		screenW, _, _ := proc(user32, "GetSystemMetrics").Call(0)
+		screenH, _, _ := proc(user32, "GetSystemMetrics").Call(1)
+		work = rect{0, 0, int32(screenW), int32(screenH)}
 	}
-	if winY < 0 {
-		winY = 0
+	workW, workH := work.Right-work.Left, work.Bottom-work.Top
+	if workW > 0 && workH > 0 && (winW > workW || winH > workH) {
+		fit := float64(workW) / float64(winW)
+		if hFit := float64(workH) / float64(winH); hFit < fit {
+			fit = hFit
+		}
+		winW = int32(float64(winW)*fit + 0.5)
+		winH = int32(float64(winH)*fit + 0.5)
+	}
+	winX := work.Left + (workW-winW)/2
+	winY := work.Top + (workH-winH)/2
+	if winX < work.Left {
+		winX = work.Left
+	}
+	if winY < work.Top {
+		winY = work.Top
 	}
 	hwnd := createWindowEx(0, className,
 		launcherName+" "+launcherVersion+" — launcher Horizona",
@@ -805,6 +826,12 @@ func main() {
 		r, _, _ := proc(user32, "GetMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
 		if int32(r) <= 0 {
 			break
+		}
+		if m.Message == 0x0100 && m.WParam == 0x09 && app != nil { // WM_KEYDOWN, VK_TAB
+			shift, _, _ := proc(user32, "GetKeyState").Call(0x10) // VK_SHIFT
+			if app.focusNextControl(int16(shift) < 0) {
+				continue
+			}
 		}
 		proc(user32, "TranslateMessage").Call(uintptr(unsafe.Pointer(&m)))
 		proc(user32, "DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))

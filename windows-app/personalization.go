@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // Personalizacja wyglądu (1.4.0): domyślny ciemny granatowo-fioletowy
 // wygląd z referencji Jakuba. Tło/mgławica i owner-draw są statyczne
@@ -299,27 +302,62 @@ func paletteForSettings(settings LauncherSettings) uiPalette {
 	return palette
 }
 
+// validAccountName odrzuca fragmenty JSON i techniczne wartości, które
+// starszy parser mógł zapisać w cache jako nazwę konta (np. samo „{”
+// z pretty-printowanego JSON-a bez rozpoznanego konta). Prawdziwa nazwa
+// gracza/display name zaczyna się literą lub cyfrą i nie zawiera składni
+// JSON, ścieżek ani cudzysłowów.
+func validAccountName(name string) (string, bool) {
+	name = strings.TrimSpace(strings.Trim(name, "\"'"))
+	if name == "" || len([]rune(name)) > 64 {
+		return "", false
+	}
+	switch strings.ToLower(name) {
+	case "accounts", "account", "name", "username", "display_name",
+		"displayname", "uuid", "id", "selected", "state", "status",
+		"null", "true", "false", "brak", "none":
+		return "", false
+	}
+	for i, r := range name {
+		if i == 0 && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return "", false
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			continue
+		}
+		switch r {
+		case ' ', '_', '-', '.', '@':
+			continue
+		default:
+			return "", false
+		}
+	}
+	return name, true
+}
+
 // profileDisplayName wybiera nazwę profilu w prawym górnym rogu:
 // wybrane konto Horizona, potem cache/ostatni wybór, a bez konta
-// czytelny stan zamiast pustego miejsca.
+// czytelny stan zamiast pustego miejsca. Nieprawidłowy cache z JSON-a
+// nigdy nie trafia do nagłówka ani awatara.
 func profileDisplayName(accounts []AccountInfo, selected, cached string, known bool) string {
+	selectedName, _ := validAccountName(selected)
 	for _, acc := range accounts {
-		if acc.Selected || (selected != "" && acc.Name == selected) {
-			if name := strings.TrimSpace(acc.Name); name != "" {
+		if acc.Selected || (selectedName != "" && acc.Name == selectedName) {
+			if name, ok := validAccountName(acc.Name); ok {
 				return name
 			}
 		}
 	}
-	if len(accounts) > 0 {
-		if name := strings.TrimSpace(accounts[0].Name); name != "" {
+	for _, acc := range accounts {
+		if name, ok := validAccountName(acc.Name); ok {
 			return name
 		}
 	}
-	if name := strings.TrimSpace(cached); name != "" {
+	if name, ok := validAccountName(cached); ok {
 		return name
 	}
-	if name := strings.TrimSpace(selected); name != "" {
-		return name
+	if selectedName != "" {
+		return selectedName
 	}
 	if known {
 		return "Niezalogowany"
@@ -328,8 +366,15 @@ func profileDisplayName(accounts []AccountInfo, selected, cached string, known b
 }
 
 func profileInitial(name string) string {
-	for _, r := range strings.TrimSpace(name) {
-		return strings.ToUpper(string(r))
+	if valid, ok := validAccountName(name); ok {
+		for _, r := range valid {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return strings.ToUpper(string(r))
+			}
+		}
+	}
+	if strings.TrimSpace(name) == "Niezalogowany" {
+		return "N"
 	}
 	return "P"
 }

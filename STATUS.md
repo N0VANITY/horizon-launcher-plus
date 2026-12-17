@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.4.2 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.4.3 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -10,10 +10,64 @@ był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
 poniżej — nie publikujemy jej jako finalnej. Release **v1.3.0** jest
 opublikowany, podobnie **v1.3.1**; wersja **1.4.0** odwzorowała
 referencyjny ciemny granatowo-fioletowy wygląd podany przez Jakuba,
-**1.4.1** robi zoom praktycznie bez końca, a **1.4.2** naprawia
-zawieszanie UI po starcie z testu Jakuba (niżej). Gotowy `.exe`
-1.4.2 jest przekazywany Jakubowi bezpośrednio w czacie, a zmiana
-`VERSION` na `1.4.2` ma uruchomić workflow publikujący Release v1.4.2.
+**1.4.1** robi zoom praktycznie bez końca, **1.4.2** naprawia
+zawieszanie UI po starcie, a **1.4.3** naprawia puste karty, sidebar
+i profil ze zrzutu Jakuba z 1.4.2 (niżej). Gotowy `.exe`
+1.4.3 jest przekazywany Jakubowi bezpośrednio w czacie, a zmiana
+`VERSION` na `1.4.3` ma uruchomić workflow publikujący Release v1.4.3.
+
+## Naprawa pustych kart, sidebara i profilu 1.4.3
+
+Test 1.4.2 na Windows Jakuba (2026-12-17): okno otwierało się i nie
+wisiało, ale Start pokazywał tylko nagłówki trzech kart; wnętrza były
+puste, aktywny „Start / Graj” był przycięty u góry, a profil pokazywał
+fragment nazwy i znak „{” w awatarze.
+
+Przyczyna: karty i ramki pól to osobne okna dziecięce Win32
+z nieprzezroczystym tłem, tworzone przed treścią. Bez jawnej kolejności
+Z wcześniej utworzona karta przykrywała później utworzone etykiety,
+combo, edity, listy i przyciski (także dużą kartę treści pozostałych
+sekcji). Niezależnie kontrolki sekcji powstają bez `WS_VISIBLE`, a
+pierwsze `switchSection(secStart)` miało `changed=false`, więc Start
+nie był jawnie pokazywany. Sidebar łączył `DT_VCENTER|DT_WORDBREAK`,
+co przycinało jednowierszowy tekst. Parser kont spadał z nierozpoznanego
+pretty JSON do parsera tekstowego i zapisywał konto „{” do cache.
+
+- Jawna kolejność Z (`SetWindowPos`): karty/ramki/grupy zawsze pod
+  treścią po utworzeniu, layoucie, przełączeniu sekcji, personalizacji
+  i pokazaniu/ukryciu banera; karta banera nad trzecią kartą, tekst
+  i przyciski banera nad jego kartą, po ukryciu baner nie przykrywa
+  Startu. Bez hover timera i pełnego repaintu przy myszy.
+- `switchSection` zawsze stosuje widoczność i Z-order, także dla
+  pierwszego Startu; wszystkie 9 sekcji zachowują treść po przełączeniu
+  tam i z powrotem. Combo zachowuje wysokość listy rozwijanej przy
+  layoucie, listy/combo dostają wysokość wiersza zgodną ze skalą/fontem,
+  Tab/Shift+Tab chodzi po widocznych kontrolkach, focus nie zostaje
+  na ukrytej kontrolce.
+- Sidebar i przyciski centrują tekst pomiarem `DT_CALCRECT`; dwuwierszowe
+  nazwy mieszczą się w przyciskach, aktywny „Start / Graj” nie jest
+  przycięty. Status Startu ma maks. cztery linie i dynamiczną wysokość
+  wiersza. Okno startowe dopasowuje się do obszaru roboczego, minimum
+  ok. 980×675 zamiast wymuszonych 1220×840.
+- Profil: parser JSON nie spada do tekstu, obsługuje warianty pól nazwy,
+  cache i wyświetlanie odrzucają puste/techniczne/JSON-owe nazwy;
+  bez konta „Profil”/„Niezalogowany” z inicjałem P/N, nazwa kończy się
+  przed awatarem i nie jest przez niego przykrywana.
+- Zachowane: wygląd ciemny granatowo-fioletowy, `LockOSThread`, legalne
+  logowanie przez oficjalny Horizon, instancje, GRAJ, mody/konwersja
+  .jar → .hmod, zoom bez limitu C + kółko, LOD, serwery, logi/przyczyna
+  crasha, personalizacja, brak non-premium i optymalizacje słabego
+  laptopa. Linia wersji nadal 1.4.x.
+- Testy: Go 68/68 z `-race` (w tym regresje Z-order/widoczności,
+  sidebara, profilu, parsera kont i czterech linii statusu), Python
+  55/55, autotest launchera i modów OK, kompilacja testów Windows OK;
+  `go vet` tylko wcześniejsze ostrzeżenia `unsafe.Pointer`. Wine
+  niedostępny, więc GUI nie uruchomiono lokalnie; statyczny podgląd
+  z rzeczywistych współrzędnych: `dist/horizon-launcher-plus-1.4.3-podglad.png`
+  oraz wszystkie sekcje w `dist/horizon-launcher-plus-1.4.3-sekcje-podglad.png`.
+  Decyduje test Jakuba na Windows.
+- Lokalny `.exe` 1.4.3: 6716416 bajtów, PE32+ GUI x86-64, niepodpisany,
+  SHA-256 `296de986275c460f5ece3829f9eda6016501e48c247b4bd6540678ac1e3cecd5`.
 
 ## Naprawa zawieszania UI 1.4.2
 
