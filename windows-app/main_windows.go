@@ -55,15 +55,37 @@ func mixColor(a, b uintptr, t float64) uintptr {
 	return uintptr(r | g<<8 | bl<<16)
 }
 
-func fillRectColor(hdc uintptr, rc rect, color uintptr) {
+// Cache zasobów GDI: wcześniej każdy pasek gradientu i każda karta
+// tworzyły i usuwały pędzel/pióro przy każdym odmalowaniu.
+var brushCache = map[uintptr]uintptr{}
+var penCache = map[[3]uintptr]uintptr{}
+
+func cachedBrush(color uintptr) uintptr {
+	if brush, ok := brushCache[color]; ok {
+		return brush
+	}
 	brush := makeBrush(color)
-	proc(user32, "FillRect").Call(hdc, uintptr(unsafe.Pointer(&rc)), brush)
-	proc(gdi32, "DeleteObject").Call(brush)
+	brushCache[color] = brush
+	return brush
+}
+
+func cachedPen(style, width, color uintptr) uintptr {
+	key := [3]uintptr{style, width, color}
+	if pen, ok := penCache[key]; ok {
+		return pen
+	}
+	pen, _, _ := proc(gdi32, "CreatePen").Call(style, width, color)
+	penCache[key] = pen
+	return pen
+}
+
+func fillRectColor(hdc uintptr, rc rect, color uintptr) {
+	proc(user32, "FillRect").Call(hdc, uintptr(unsafe.Pointer(&rc)), cachedBrush(color))
 }
 
 func roundRectPath(hdc uintptr, rc rect, radius int32, fill, border uintptr, borderWidth int32) {
-	pen, _, _ := proc(gdi32, "CreatePen").Call(0, uintptr(borderWidth), border)
-	brush := makeBrush(fill)
+	pen := cachedPen(0, uintptr(borderWidth), border)
+	brush := cachedBrush(fill)
 	oldPen, _, _ := proc(gdi32, "SelectObject").Call(hdc, pen)
 	oldBrush, _, _ := proc(gdi32, "SelectObject").Call(hdc, brush)
 	proc(gdi32, "RoundRect").Call(hdc,
@@ -71,8 +93,6 @@ func roundRectPath(hdc uintptr, rc rect, radius int32, fill, border uintptr, bor
 		uintptr(radius), uintptr(radius))
 	proc(gdi32, "SelectObject").Call(hdc, oldPen)
 	proc(gdi32, "SelectObject").Call(hdc, oldBrush)
-	proc(gdi32, "DeleteObject").Call(pen)
-	proc(gdi32, "DeleteObject").Call(brush)
 }
 
 func gradientRoundRect(hdc uintptr, rc rect, radius int32, from, to uintptr) {
@@ -84,12 +104,12 @@ func gradientRoundRect(hdc uintptr, rc rect, radius int32, from, to uintptr) {
 	if width < 1 {
 		width = 1
 	}
-	steps := int(width / 12)
-	if steps < 8 {
-		steps = 8
+	steps := int(width / 24)
+	if steps < 6 {
+		steps = 6
 	}
-	if steps > 32 {
-		steps = 32
+	if steps > 16 {
+		steps = 16
 	}
 	for i := 0; i < steps; i++ {
 		x0 := rc.Left + int32(float64(width)*float64(i)/float64(steps))
@@ -107,11 +127,19 @@ func backgroundAt(hwnd uintptr) (uintptr, uintptr) {
 	if app == nil || hwnd == 0 {
 		return colBG, brushBG
 	}
-	var rc rect
-	proc(user32, "GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&rc)))
-	center := point{(rc.Left + rc.Right) / 2, (rc.Top + rc.Bottom) / 2}
-	proc(user32, "ScreenToClient").Call(app.hwnd, uintptr(unsafe.Pointer(&center)))
-	x, y := app.designPoint(center.X, center.Y)
+	// Współrzędne projektowe znamy z rejestru kontrolek — bez wywołań
+	// GetWindowRect/ScreenToClient w ścieżce rysowania.
+	var x, y int32
+	if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
+		c := app.ctls[idx]
+		x, y = c.x+c.w/2, c.y+c.h/2
+	} else {
+		var rc rect
+		proc(user32, "GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+		center := point{(rc.Left + rc.Right) / 2, (rc.Top + rc.Bottom) / 2}
+		proc(user32, "ScreenToClient").Call(app.hwnd, uintptr(unsafe.Pointer(&center)))
+		x, y = app.designPoint(center.X, center.Y)
+	}
 	if x < 208 {
 		if y >= 606 && y <= 722 {
 			return colPanel, brushPanel
@@ -210,7 +238,7 @@ func drawOwnerButton(dis *drawItemStruct) {
 	}
 	if focused && !disabled {
 		focusRc := rect{rc.Left + 3, rc.Top + 3, rc.Right - 3, rc.Bottom - 3}
-		pen, _, _ := proc(gdi32, "CreatePen").Call(2, 1, uintptr(colAccent2)) // PS_DOT
+		pen := cachedPen(2, 1, uintptr(colAccent2)) // PS_DOT
 		oldPen, _, _ := proc(gdi32, "SelectObject").Call(dis.HDC, pen)
 		oldBrush, _, _ := proc(gdi32, "SelectObject").Call(dis.HDC,
 			mustStockObject(5)) // NULL_BRUSH
@@ -219,7 +247,6 @@ func drawOwnerButton(dis *drawItemStruct) {
 			uintptr(focusRc.Right), uintptr(focusRc.Bottom), 12, 12)
 		proc(gdi32, "SelectObject").Call(dis.HDC, oldPen)
 		proc(gdi32, "SelectObject").Call(dis.HDC, oldBrush)
-		proc(gdi32, "DeleteObject").Call(pen)
 	}
 
 	proc(gdi32, "SetBkMode").Call(dis.HDC, 1)
@@ -291,11 +318,11 @@ func drawBackground(hdc uintptr, client rect) {
 		scale = uiScale
 	}
 	// Delikatny pionowy gradient tła treści.
-	for i := 0; i < 10; i++ {
-		y0 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i)/10)
-		y1 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i+1)/10) + 1
+	for i := 0; i < 6; i++ {
+		y0 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i)/6)
+		y1 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i+1)/6) + 1
 		fillRectColor(hdc, rect{client.Left, y0, client.Right, y1},
-			mixColor(colBG, 0x24150E, float64(i)/9*0.55))
+			mixColor(colBG, 0x24150E, float64(i)/5*0.55))
 	}
 	// Sidebar.
 	side := app.scaledRect(0, 0, 208, designH)
@@ -305,7 +332,7 @@ func drawBackground(hdc uintptr, client rect) {
 	// Znak graficzny: gradientowy kafelek z linią horyzontu.
 	logo := app.scaledRect(22, 20, 42, 42)
 	gradientRoundRect(hdc, logo, int32(13*scale+0.5), colAccent, colAccent2)
-	pen, _, _ := proc(gdi32, "CreatePen").Call(0, uintptr(int32(3*scale+0.5)), uintptr(0xFFFFFF))
+	pen := cachedPen(0, uintptr(int32(3*scale+0.5)), uintptr(0xFFFFFF))
 	oldPen, _, _ := proc(gdi32, "SelectObject").Call(hdc, pen)
 	horizonY := logo.Top + (logo.Bottom-logo.Top)*58/100
 	proc(gdi32, "MoveToEx").Call(hdc, uintptr(logo.Left+int32(9*scale)), uintptr(horizonY), 0)
@@ -313,7 +340,6 @@ func drawBackground(hdc uintptr, client rect) {
 	sun := app.scaledRect(37, 29, 12, 12)
 	roundRectPath(hdc, sun, int32(6*scale+0.5), 0xFFFFFF, 0xFFFFFF, 1)
 	proc(gdi32, "SelectObject").Call(hdc, oldPen)
-	proc(gdi32, "DeleteObject").Call(pen)
 	// Karta informacji w sidebarze.
 	footer := app.scaledRect(16, 606, 176, 116)
 	roundRectPath(hdc, footer, int32(16*scale+0.5), colPanel, colBorder, 1)
@@ -343,6 +369,16 @@ func handleCommand(id, code int) {
 	if a == nil {
 		return
 	}
+	diagSetOp(fmt.Sprintf("komenda:%d", id))
+	if code == 0 { // kliknięcia przycisków; powiadomienia list/combo pomijamy
+		diagInfo("ui", "komenda id=%d", id)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			diagLog("CRITICAL", "ui:komenda", "PANIKA przy komendzie id=%d: %v", id, r)
+			a.setStatus("Wewnętrzny błąd launchera — szczegóły w Logi i diagnostyka.")
+		}
+	}()
 	if id >= idNavBase && id < idNavBase+secCount {
 		a.switchSection(id - idNavBase)
 		return
@@ -494,19 +530,28 @@ func handleCommand(id, code int) {
 		idHostedForget, idHostedRefresh:
 		a.serversAction(id)
 	case idLogGame, idLogLauncher, idLogCrash, idLogCopy, idLogOpenDir,
-		idSelfTest, idBenchmark, idSystemInfo:
+		idSelfTest, idBenchmark, idSystemInfo, idLogOwn, idLogReportCopy,
+		idLogReportSave, idLogClear, idLogOpenOwnDir:
 		a.logsAction(id)
 	case idSetSave, idSetPickCLI, idSetOpenData, idSetOpenHorizon:
 		a.launcherSettingsAction(id)
 	}
 }
 
-func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
+func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintptr) {
+	defer func() {
+		if r := recover(); r != nil {
+			diagLog("CRITICAL", "ui:wndproc",
+				"PANIKA w obsłudze komunikatu 0x%x: %v", message, r)
+			result = 0
+		}
+	}()
 	switch message {
 	case wmCreate:
 		buildLauncherWindow(hwnd)
 		return 0
 	case wmClose:
+		diagInfo("ui", "zamykanie okna przez użytkownika")
 		proc(user32, "DestroyWindow").Call(hwnd)
 		return 0
 	case wmDestroy:
@@ -526,6 +571,7 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 			uintptr(suggested.Bottom-suggested.Top), 0x0014) // NOZORDER|NOACTIVATE
 		return 0
 	case wmTimer:
+		watchdog.beat(diagLastOp())
 		if app != nil {
 			var pt point
 			proc(user32, "GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
@@ -733,7 +779,13 @@ func saveBenchmarkFromWindow(hwnd uintptr) {
 	app.setStatus("Zapisano wynik benchmarku do " + csvPath)
 }
 
-func benchWndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
+func benchWndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) (result uintptr) {
+	defer func() {
+		if r := recover(); r != nil {
+			diagLog("CRITICAL", "ui:benchmark", "PANIKA: %v", r)
+			result = 0
+		}
+	}()
 	switch message {
 	case wmCreate:
 		buildBenchmarkWindow(hwnd)
@@ -855,9 +907,24 @@ func main() {
 	brushMint = makeBrush(colMint)
 	env := envMap()
 	home, _ := os.UserHomeDir()
+	// Log diagnostyczny startuje jako pierwszy — każdy kolejny etap
+	// (ustawienia, okno, odświeżanie, GRAJ) zostawia ślad w pliku.
+	dataDir := launcherDataDir(env, home)
+	_, prevCrash := diagInit(dataDir, home, env["APPDATA"], env["LOCALAPPDATA"])
+	diagInfo("start", "katalog danych: %s", dataDir)
 	settingsFile := settingsPath(env, home)
-	settings, _ := loadLauncherSettings(settingsFile)
-	app = &launcherApp{env: env, home: home, settings: settings, settingsFile: settingsFile}
+	settings, settingsErr := loadLauncherSettings(settingsFile)
+	if settingsErr != nil {
+		diagWarn("start", "ustawienia: %v", settingsErr)
+	} else {
+		diagInfo("start", "ustawienia wczytane (preset=%s, instancja=%s)",
+			settings.Preset, settings.SelectedInstanceCLI)
+	}
+	app = &launcherApp{env: env, home: home, settings: settings,
+		settingsFile: settingsFile, prevCrash: prevCrash, startedAt: processStartedAt}
+	watchdogStop := make(chan struct{})
+	startWatchdog(watchdogStop)
+	defer close(watchdogStop)
 	className := "HorizonLauncherPlusMain"
 	cursor, _, _ := proc(user32, "LoadCursorW").Call(0, 32512)
 	icon, _, _ := proc(user32, "LoadIconW").Call(appInstance, 1)
@@ -871,6 +938,10 @@ func main() {
 	}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	if r, _, _ := proc(user32, "RegisterClassExW").Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
+		diagLog("CRITICAL", "start", "RegisterClassExW nie powiodło się")
+		if diag != nil {
+			diag.close(false)
+		}
 		os.Exit(1)
 	}
 	winW := int32(float64(designW)*uiScale + 0.5)
@@ -889,8 +960,14 @@ func main() {
 		launcherName+" "+launcherVersion+" — launcher Horizona",
 		wsOverlappedWindow|wsVisible, winX, winY, winW, winH, 0, 0)
 	if hwnd == 0 {
+		diagLog("CRITICAL", "start", "CreateWindowEx nie powiodło się")
+		if diag != nil {
+			diag.close(false)
+		}
 		os.Exit(1)
 	}
+	diagInfo("start", "okno główne utworzone w %s od startu procesu",
+		time.Since(processStartedAt).Round(time.Millisecond))
 	applyDarkTitleBar(hwnd)
 	var client rect
 	proc(user32, "GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&client)))
@@ -898,6 +975,16 @@ func main() {
 	proc(user32, "SetTimer").Call(hwnd, 1, 120, 0)
 	proc(user32, "ShowWindow").Call(hwnd, swShow)
 	proc(user32, "UpdateWindow").Call(hwnd)
+	diagTimed("start:pierwsze-okno", processStartedAt, nil)
+	if prevCrash {
+		if messageBox(hwnd,
+			"Poprzednie uruchomienie launchera zakończyło się nieprawidłowo (awaria albo zamknięcie siłowe).\n\n"+
+				"Log diagnostyczny zapisuje każdy etap, więc przyczyna powinna być w pliku.\n\n"+
+				"Otworzyć folder logów? Raport do wysłania znajdziesz też w sekcji „Logi i diagnostyka” → „Zapisz raport”.",
+			"Poprzednia awaria launchera", mbYesNo|mbIconWarning) == idYes {
+			openPath(diagLogsDir(dataDir))
+		}
+	}
 	if len(args) > 1 && args[0] == "--section" {
 		if n, err := strconv.Atoi(args[1]); err == nil && n >= 0 && n < secCount {
 			app.switchSection(n)
@@ -916,5 +1003,9 @@ func main() {
 		}
 		proc(user32, "TranslateMessage").Call(uintptr(unsafe.Pointer(&m)))
 		proc(user32, "DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
+	}
+	diagInfo("zamkniecie", "pętla komunikatów zakończona")
+	if diag != nil {
+		diag.close(true)
 	}
 }

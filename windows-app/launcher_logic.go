@@ -28,7 +28,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.2.2"
+const launcherVersion = "1.2.3"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
@@ -154,17 +154,40 @@ func runHorizonCLI(cli string, timeout time.Duration, args ...string) cliResult 
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
+	op := "cli:" + strings.Join(args, " ")
+	diagSetOp(op)
+	diagInfo("cli", "start: horizon-launcher %s (limit %s)", strings.Join(args, " "), timeout)
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cli, args...)
-	out, err := cmd.CombinedOutput()
-	result := cliResult{Output: strings.TrimSpace(string(out)), Err: err}
+	// Wyjście z limitem rozmiaru: gadatliwy proces nie zje pamięci launchera.
+	buf := newCappedBuffer(256 << 10)
+	cmd.Stdout = buf
+	cmd.Stderr = buf
+	err := cmd.Run()
+	result := cliResult{Output: strings.TrimSpace(buf.String()), Err: err}
 	if cmd.ProcessState != nil {
 		result.ExitCode = cmd.ProcessState.ExitCode()
 	}
-	if ctx.Err() == context.DeadlineExceeded {
+	timedOut := ctx.Err() == context.DeadlineExceeded
+	if timedOut {
 		result.Err = fmt.Errorf("Polecenie launchera Horizona przekroczyło limit czasu (%s): %s",
 			timeout, strings.Join(args, " "))
+	}
+	dur := time.Since(started)
+	if diag != nil {
+		diag.recordTiming(op, dur, result.Err)
+	}
+	outLog := truncateForLog(result.Output, 2000)
+	if result.Err != nil {
+		diagError("cli", "koniec: %s po %s, kod=%d timeout=%v błąd=%v wyjście: %s",
+			strings.Join(args, " "), dur.Round(time.Millisecond),
+			result.ExitCode, timedOut, result.Err, outLog)
+	} else {
+		diagInfo("cli", "koniec: %s po %s, kod=%d wyjście: %s",
+			strings.Join(args, " "), dur.Round(time.Millisecond),
+			result.ExitCode, outLog)
 	}
 	return result
 }
@@ -1102,11 +1125,13 @@ func restoreConfigBackup(instance, backupName string) error {
 // ---------- logi ----------
 
 func tailFile(path string, maxLines int) (string, error) {
-	data, err := os.ReadFile(path)
+	// Tylko koniec pliku (max 512 KiB) — log gry potrafi mieć setki MB
+	// i czytanie całości potrafiło wywalić launcher.
+	raw, err := readFileTail(path, diagTailMaxBytes)
 	if err != nil {
 		return "", err
 	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	if maxLines > 0 && len(lines) > maxLines {
 		lines = lines[len(lines)-maxLines:]
@@ -1559,6 +1584,31 @@ func runLauncherSelfTest() (string, error) {
 		return strings.Join(lines, "\n"), err
 	}
 	_ = step("zoom bez limitu produktowego (60 kroków > 10000x)", nil)
+
+	// Log diagnostyczny: zapis, maskowanie sekretów, raport, marker awarii.
+	diagDir := filepath.Join(dir, "diagdata")
+	dl, _ := diagInit(diagDir)
+	dl.log("INFO", "autotest", "wpis testowy token=sekret-autotestu")
+	dl.log("ERROR", "autotest", "błąd testowy")
+	report := buildDiagnosticReport("status autotestu")
+	reportPath, reportErr := saveDiagnosticReport("status autotestu")
+	if reportErr != nil || !strings.Contains(report, "RAPORT DIAGNOSTYCZNY") ||
+		strings.Contains(report, "sekret-autotestu") {
+		err = fmt.Errorf("raport diagnostyczny: %v", reportErr)
+		_ = step("log diagnostyczny i raport", err)
+		dl.close(true)
+		return strings.Join(lines, "\n"), err
+	}
+	_ = reportPath
+	dl.close(false) // symulacja awarii — marker ma zostać
+	dl2, prevCrash := diagInit(diagDir)
+	dl2.close(true)
+	if !prevCrash {
+		err = fmt.Errorf("marker awarii nie został wykryty")
+		_ = step("wykrywanie nieprawidłowego zamknięcia", err)
+		return strings.Join(lines, "\n"), err
+	}
+	_ = step("log diagnostyczny, maskowanie, raport i marker awarii", nil)
 
 	lines = append(lines, "AUTOTEST LAUNCHERA ZAKOŃCZONY POWODZENIEM")
 	return strings.Join(lines, "\n"), nil

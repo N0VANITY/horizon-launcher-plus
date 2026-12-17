@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.2.2 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.2.3 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -8,7 +8,11 @@ Wersja 1.2.0 nigdy nie została opublikowana jako Release (workflow w repo
 był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
 poniżej — nie publikujemy jej jako finalnej; poprawnym wydaniem jest
 **v1.2.2** (v1.2.1 opublikowano, ale Horizon odrzucał jej zoom —
-patrz „Naprawa 1.2.2”).
+patrz „Naprawa 1.2.2”). Kod 1.2.3 (logi diagnostyczne + optymalizacja,
+patrz niżej) jest w repozytorium; pobieralny Release v1.2.3 powstanie po
+zmianie trzech wystąpień wersji w workflow i uruchomieniu go — Jakub
+dostaje gotowy `.exe` 1.2.3 bezpośrednio w czacie, bez męczenia się
+z GitHubem.
 
 ## Korekta zakresu i wynik
 
@@ -18,10 +22,10 @@ Zbudowano więc nowy program będący głównym punktem wejścia do gry, w któr
 mody są jedną z dziewięciu sekcji:
 
 - **`dist/horizon-launcher-plus.exe`** — PE32+ executable (GUI) x86-64,
-  8318976 bajtów (7,9 MiB), Go 1.22, Win32 bez CGO,
+  6603776 bajtów (6,3 MiB), Go 1.22, Win32 bez CGO,
   nowoczesny ciemny polski interfejs z nawigacją boczną, ikoną
-  i VERSIONINFO 1.2.2.
-- SHA-256 lokalnej budowy: `5899977d17da7aa6fb7235b2b2bcfddc130d782054692204f903161b8733fd70`
+  i VERSIONINFO 1.2.3.
+- SHA-256 lokalnej budowy: `f9d357fa7a53f78f498bc76c5f82b118fb1319c0344e25b0b4ac51cf8cff0968`
   (też w `dist/horizon-launcher-plus.exe.sha256`). Budowa w GitHub Actions
   może mieć inną sumę; wiążąca jest suma dołączona do Release.
 - Plik jest **niepodpisany** — SmartScreen: „Więcej informacji → Uruchom
@@ -29,6 +33,47 @@ mody są jedną z dziewięciu sekcji:
 - Autotest: `horizon-launcher-plus.exe --selftest` zapisuje
   `horizon-launcher-plus-selftest.txt` obok programu.
 - Zrzut GUI (Wine/Xvfb): `dist/horizon-launcher-plus-gui.png`.
+
+## Logi i optymalizacja 1.2.3
+
+Jakub potwierdził, że GUI i reszta 1.2.2 są poprawione, ale nadal coś
+potrafi „wywalić” i nie wiadomo co. Wersja 1.2.3:
+
+- Trwały log `%APPDATA%\HorizonLauncherPlus\logs\launcher.log`:
+  znaczniki czasu, wersja, system/architektura, etapy startu, wykrywanie
+  Horizona/instancji/konta, każde wywołanie CLI (komenda bez sekretów,
+  czas, kod wyjścia, skrócone wyjście), cache/coalescing odświeżeń,
+  instalacja/migracja zoomu, native-build, GRAJ krok po kroku (etapy
+  1–4, pid procesu), błędy z kontekstem, paniki z recover i stack trace,
+  zamykanie. Rotacja 3 × 2 MiB, zapis asynchroniczny z kolejką (UI nie
+  czeka na dysk; fsync tylko dla ERROR/CRITICAL).
+- Maskowanie: tokeny, hasła, Authorization/Bearer, JWT, kody urządzenia
+  i dołączania, e-maile, nazwa użytkownika Windows w ścieżkach.
+- Marker sesji: poprzednie nieprawidłowe zamknięcie jest wykrywane przy
+  starcie; komunikat po polsku z propozycją otwarcia folderu logów.
+- Sekcja Logi: podgląd ostatnich 200 wpisów, „Kopiuj raport
+  diagnostyczny”, „Zapisz raport do wysłania” (.txt: status
+  Horizona/instancji/buildu/konta bez sekretów, czasy operacji, ostatnie
+  błędy, ogon logu), „Otwórz folder logów”, „Wyczyść logi”.
+- Pomiary czasów w logu i raporcie: start→pierwsze okno, budowa okna,
+  odświeżanie, skan instancji, zadania w tle, CLI, instalacja zoomu,
+  GRAJ do startu procesu. Watchdog: UI bez odpowiedzi > 3 s = ostrzeżenie
+  w logu z ostatnią operacją.
+- Audyt „wywalania”: recover w goroutine'ach (zadania, odświeżanie,
+  skan, konto, aktualizacje, GRAJ), callbackach UI, handleCommand,
+  wndProc i oknie benchmarku; limit wyjścia CLI (256 KiB, początek+koniec)
+  zamiast nieograniczonego CombinedOutput; odczyt logów tylko z końca
+  pliku (512 KiB) zamiast całości; timeout 5 min poleceń pomocniczych
+  CLI (wcześniej bez limitu); błędy zapisu ustawień logowane zamiast
+  po cichu ignorowane.
+- Optymalizacja GUI: cache pędzli/piór GDI (wcześniej Create/Delete przy
+  każdym pasku gradientu i karcie), gradient maks. 16 pasów (było 32),
+  tło 6 pasów (było 10), kolor tła kontrolki z rejestru bez wywołań
+  Win32 w rysowaniu, layout pomija niezmienione kontrolki i odmalowuje
+  raz (MoveWindow bez repaintu per kontrolka), zmiana sekcji przełącza
+  tylko kontrolki ze zmianą widoczności i odświeża tylko stary/nowy
+  przycisk nawigacji, sygnatury list/combo jako hash FNV zamiast
+  łączenia całej listy w string.
 
 ## Naprawa 1.2.2 po teście na Windows Jakuba
 

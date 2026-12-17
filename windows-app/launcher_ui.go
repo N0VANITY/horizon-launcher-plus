@@ -12,6 +12,8 @@ import (
 
 // buildLauncherWindow tworzy sidebar i wszystkie sekcje launchera.
 func buildLauncherWindow(hwnd uintptr) {
+	buildStarted := time.Now()
+	defer func() { diagTimed("start:budowa-okna", buildStarted, nil) }()
 	a := app
 	a.hwnd = hwnd
 	a.building = true
@@ -38,8 +40,8 @@ func buildLauncherWindow(hwnd uintptr) {
 	a.addCard(secGameSettings, cardX, 362, cardW, 292, false)
 	a.addCard(secServers, cardX, 92, cardW, 414, true)
 	a.addCard(secServers, cardX, 520, cardW, 182, false)
-	a.addCard(secLogs, cardX, 56, cardW, 104, true)
-	a.addCard(secLogs, cardX, 172, cardW, 530, false)
+	a.addCard(secLogs, cardX, 52, cardW, 152, true)
+	a.addCard(secLogs, cardX, 212, cardW, 530, false)
 	a.addCard(secLauncherSettings, cardX, 56, cardW, 292, true)
 	a.addCard(secLauncherSettings, cardX, 362, cardW, 300, false)
 
@@ -312,17 +314,71 @@ func buildServersSection(a *launcherApp) {
 func buildLogsSection(a *launcherApp) {
 	s := secLogs
 	a.title(s, "Logi i diagnostyka")
-	a.button(s, "Log gry", contentX, 64, 150, 40, idLogGame)
-	a.button(s, "Log launchera", contentX+165, 64, 180, 40, idLogLauncher)
-	a.button(s, "Raport crasha", contentX+360, 64, 180, 40, idLogCrash)
-	a.button(s, "Kopiuj log", contentX+555, 64, 150, 40, idLogCopy)
-	a.button(s, "Folder logów", contentX+720, 64, 220, 40, idLogOpenDir)
-	a.button(s, "Autotest launchera", contentX, 116, 220, 40, idSelfTest)
-	a.button(s, "Benchmark FPS…", contentX+240, 116, 220, 40, idBenchmark)
-	a.button(s, "Informacje o systemie", contentX+480, 116, 260, 40, idSystemInfo)
-	a.logEdit = a.edit(s, contentX, 172, contentW, 530, true, true)
-	setText(a.logEdit, crlf("Wybierz rodzaj logu powyżej. Logi nie są nigdzie wysyłane — "+
-		"kopiowanie i udostępnianie robisz sam."))
+	a.button(s, "Log tego launchera", contentX, 60, 220, 40, idLogOwn)
+	a.button(s, "Log gry", contentX+240, 60, 150, 40, idLogGame)
+	a.button(s, "Log oficjalnego", contentX+410, 60, 200, 40, idLogLauncher)
+	a.button(s, "Raport crasha gry", contentX+630, 60, 220, 40, idLogCrash)
+	a.button(s, "Kopiuj raport diagnostyczny", contentX, 108, 320, 40, idLogReportCopy)
+	a.button(s, "Zapisz raport do wysłania", contentX+340, 108, 300, 40, idLogReportSave)
+	a.button(s, "Otwórz folder logów", contentX+660, 108, 280, 40, idLogOpenOwnDir)
+	a.button(s, "Autotest launchera", contentX, 156, 220, 40, idSelfTest)
+	a.button(s, "Benchmark FPS…", contentX+240, 156, 220, 40, idBenchmark)
+	a.button(s, "Informacje o systemie", contentX+480, 156, 260, 40, idSystemInfo)
+	a.button(s, "Wyczyść logi", contentX+760, 156, 180, 40, idLogClear)
+	a.logEdit = a.edit(s, contentX, 222, contentW, 480, true, true)
+	setText(a.logEdit, crlf("Log tego launchera zapisuje każdy etap: start, odświeżanie, "+
+		"polecenia oficjalnego Horizona, instalację zoomu i GRAJ krok po kroku.\n\n"+
+		"Po błędzie kliknij „Zapisz raport do wysłania” i wyślij powstały plik .txt — "+
+		"albo „Kopiuj raport diagnostyczny” i wklej go w czacie. "+
+		"Raport nie zawiera tokenów, haseł ani kodów logowania. Logi nie są nigdzie wysyłane automatycznie."))
+}
+
+// refreshOwnLog pokazuje ostatnie wpisy logu tego launchera (odczyt w tle).
+func (a *launcherApp) refreshOwnLog() {
+	guardGo("logi:podglad", func() {
+		text := diagTailLines(200)
+		a.postToUI(func(string, error) {
+			if a.section == secLogs {
+				setText(a.logEdit, crlf(text))
+			}
+		})
+	}, nil)
+}
+
+// diagnosticStatus składa status do raportu (bez sekretów; maskowanie
+// robi dodatkowo buildDiagnosticReport).
+func (a *launcherApp) diagnosticStatus() string {
+	inst, hasInst := a.selectedInstance()
+	account := "(brak)"
+	for _, acc := range a.accounts {
+		if acc.Selected || acc.Name == a.settings.SelectedAccount {
+			account = acc.Name
+			break
+		}
+	}
+	zoom := "(nieznany)"
+	mods := 0
+	render, lod := 0, 0
+	if scan, ok := a.cachedScan(); ok {
+		zoom = scan.ZoomText
+		mods = len(scan.Mods)
+		render, lod = scan.Render, scan.LOD
+	}
+	instText := "(brak instancji)"
+	if hasInst {
+		instText = fmt.Sprintf("%s (CLI: %s) folder: %s",
+			inst.DisplayName(), inst.CLIArgName(), inst.Path)
+	}
+	return fmt.Sprintf(
+		"Oficjalny Horizon: %s\nInstancja: %s\nInstancje wg CLI: %s\n"+
+			"Build/wersja: %s\nKonto: %s (kont znanych: %d)\n"+
+			"Preset: %s, render: %d, LOD: %d, modów: %d\nZoom: %s\n"+
+			"Ostatnia operacja: %s\nPoprzednie zamknięcie nieprawidłowe: %v",
+		firstNonEmpty(a.cli, "(nie znaleziono)"), instText,
+		strings.Join(cliInstanceNames(a.cliInstances), ", "),
+		firstNonEmpty(a.settings.SelectedVersion, "latest (auto)"),
+		account, len(a.accounts), a.settings.Preset, render, lod, mods,
+		zoom, diagLastOp(), a.prevCrash)
 }
 
 func buildLauncherSettingsSection(a *launcherApp) {
@@ -415,9 +471,12 @@ func (a *launcherApp) refreshAll(fetchRemote bool) {
 	// Explicit refreshes always run (they follow user actions), but never
 	// overlap: a request during an in-flight refresh becomes one follow-up.
 	if !a.refreshGate.begin(time.Now(), fetchRemote, true) {
+		diagInfo("odswiezanie", "połączono z trwającym odświeżaniem (coalescing)")
 		a.setStatus("Ładowanie statusu Horizona…")
 		return
 	}
+	diagInfo("odswiezanie", "start (pełne=%v)", fetchRemote)
+	refreshStarted := time.Now()
 	a.loading = true
 	a.updateBusyUI()
 	a.setStatus("Ładowanie statusu Horizona…")
@@ -427,7 +486,8 @@ func (a *launcherApp) refreshAll(fetchRemote bool) {
 	env := a.env
 	knownCLI := a.cli
 	accountKnown := a.accountKnown
-	go func() {
+	guardGo("odswiezanie", func() {
+		defer diagTimed("odswiezanie", refreshStarted, nil)
 		snap := refreshSnapshot{accountKnown: accountKnown}
 		home, _ := os.UserHomeDir()
 		snap.home = home
@@ -451,6 +511,7 @@ func (a *launcherApp) refreshAll(fetchRemote bool) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				defer func() { _ = recover() }()
 				res := runHorizonCLI(cli, 30*time.Second,
 					horizonCLIArgs("instance-list", nil)...)
 				cliInstances = parseCLIInstances(res.Output)
@@ -464,12 +525,14 @@ func (a *launcherApp) refreshAll(fetchRemote bool) {
 				wg.Add(2)
 				go func() {
 					defer wg.Done()
+					defer func() { _ = recover() }()
 					res := runHorizonCLI(cli, 45*time.Second,
 						horizonCLIArgs("account-list", nil)...)
 					accounts = parseAccounts(res.Output)
 				}()
 				go func() {
 					defer wg.Done()
+					defer func() { _ = recover() }()
 					res := runHorizonCLI(cli, 45*time.Second,
 						horizonCLIArgs("versions-installed", nil)...)
 					versions = parseVersions(res.Output)
@@ -485,10 +548,23 @@ func (a *launcherApp) refreshAll(fetchRemote bool) {
 		}
 		snap.instances = local
 		if inst, ok := pickInstance(local, settings); ok {
+			scanStarted := time.Now()
 			snap.scan = scanInstance(inst)
+			diagTimed("skan-instancji", scanStarted, nil)
 		}
+		diagInfo("odswiezanie",
+			"wykryto: cli=%v instancji=%d (CLI: %d) kont=%d wersji=%d",
+			cli != "", len(local), len(snap.cliInstances),
+			len(snap.accounts), len(snap.versions))
 		a.postToUI(func(string, error) { a.applyRefresh(snap, fetchRemote) })
-	}()
+	}, func(err error) {
+		a.postToUI(func(string, error) {
+			a.loading = false
+			a.updateBusyUI()
+			a.setStatus("Błąd odświeżania: " + err.Error())
+			a.refreshGate.finish(time.Now())
+		})
+	})
 }
 
 func (a *launcherApp) applyRefresh(snap refreshSnapshot, fetchRemote bool) {
@@ -561,10 +637,13 @@ func (a *launcherApp) requestScan() {
 		return
 	}
 	if !a.scanGate.begin(time.Now(), false, true) {
+		diagInfo("skan-instancji", "połączono z trwającym skanem (cache/coalescing)")
 		return
 	}
-	go func() {
+	guardGo("skan-instancji", func() {
+		scanStarted := time.Now()
 		scan := scanInstance(inst)
+		diagTimed("skan-instancji", scanStarted, nil)
 		a.postToUI(func(string, error) {
 			if a.scanCache == nil {
 				a.scanCache = map[string]instanceScan{}
@@ -586,7 +665,9 @@ func (a *launcherApp) requestScan() {
 				a.requestScan()
 			}
 		})
-	}()
+	}, func(err error) {
+		a.postToUI(func(string, error) { a.scanGate.finish(time.Now()) })
+	})
 }
 
 func (a *launcherApp) refreshInstanceControls() {
@@ -720,13 +801,16 @@ func (a *launcherApp) fetchRemote(force bool) {
 		a.remoteGate.ttl = 30 * time.Second
 	}
 	if !a.remoteGate.begin(time.Now(), true, force) {
+		diagInfo("odswiezanie-konta", "cache/coalescing — pominięto (force=%v)", force)
 		return
 	}
+	remoteStarted := time.Now()
 	cli := a.cli
 	settings := a.settings
 	local := append([]InstanceCandidate(nil), a.instances...)
 	a.setStatus("Ładowanie statusu konta…")
-	go func() {
+	guardGo("odswiezanie-konta", func() {
+		defer diagTimed("odswiezanie-konta", remoteStarted, nil)
 		var wg sync.WaitGroup
 		var accounts []AccountInfo
 		var versions []string
@@ -734,16 +818,19 @@ func (a *launcherApp) fetchRemote(force bool) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
+			defer func() { _ = recover() }()
 			res := runHorizonCLI(cli, 45*time.Second, horizonCLIArgs("account-list", nil)...)
 			accounts = parseAccounts(res.Output)
 		}()
 		go func() {
 			defer wg.Done()
+			defer func() { _ = recover() }()
 			res := runHorizonCLI(cli, 45*time.Second, horizonCLIArgs("versions-installed", nil)...)
 			versions = parseVersions(res.Output)
 		}()
 		go func() {
 			defer wg.Done()
+			defer func() { _ = recover() }()
 			res := runHorizonCLI(cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
 			cliInstances = parseCLIInstances(res.Output)
 			if len(cliInstances) == 0 && res.Err != nil {
@@ -774,7 +861,9 @@ func (a *launcherApp) fetchRemote(force bool) {
 				a.fetchRemote(true)
 			}
 		})
-	}()
+	}, func(err error) {
+		a.postToUI(func(string, error) { a.remoteGate.finish(time.Now()) })
+	})
 }
 
 func (a *launcherApp) refreshAccountVersionControls() {

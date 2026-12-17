@@ -41,7 +41,7 @@ var builtinZoomFS embed.FS
 
 const (
 	builtinZoomModID      = "horizon_plus_zoom"
-	builtinZoomVersion    = "1.2.2"
+	builtinZoomVersion    = "1.2.3"
 	builtinZoomKeyLabel   = "C"
 	builtinZoomStart      = 4.0
 	builtinZoomMin        = 1.25
@@ -188,6 +188,8 @@ func installBuiltinZoom(instance string) (BuiltinZoomStatus, error) {
 		return BuiltinZoomStatus{}, fmt.Errorf("Brak wybranej instancji — nie mam gdzie zainstalować wbudowanego zoomu.")
 	}
 	st := builtinZoomStatus(instance)
+	diagInfo("zoom", "instalacja: instancja=%s status_przed=%s aktualna=%v obcy_plik=%v",
+		instance, st.Describe(), st.UpToDate, st.Foreign)
 	if st.Foreign {
 		return st, fmt.Errorf("W instancji jest inny plik %s, który nie jest zoomem z tego launchera. Nie nadpisuję cudzych modów — usuń go ręcznie albo zmień nazwę.", st.Path)
 	}
@@ -213,9 +215,12 @@ func installBuiltinZoom(instance string) (BuiltinZoomStatus, error) {
 		}
 	}
 	if err := setModEnabledBackup(instance, builtinZoomModID, true, false); err != nil {
+		diagError("zoom", "włączenie zoomu nieudane: %v", err)
 		return builtinZoomStatus(instance), err
 	}
-	return builtinZoomStatus(instance), nil
+	final := builtinZoomStatus(instance)
+	diagInfo("zoom", "instalacja zakończona: %s", final.Describe())
+	return final, nil
 }
 
 // isZoomLeftOut rozpoznaje komunikat oficjalnego Horizona, że wbudowany

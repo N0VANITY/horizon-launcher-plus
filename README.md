@@ -1,15 +1,32 @@
-# Horizon Launcher Plus 1.2.2 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.2.3 — pełny polski launcher Horizona
 
 ## Pobieranie
 
 Gotowy plik Windows **`horizon-launcher-plus.exe`** pobierzesz z zakładki
-**Releases** tego repozytorium (najnowsza wersja: **v1.2.2**). Uwaga:
+**Releases** tego repozytorium (najnowsza opublikowana wersja: **v1.2.2**; kod w repozytorium to **1.2.3**). Uwaga:
 kod w repozytorium i pobieralny Release to dwie różne rzeczy — plik do
 pobrania pojawia się w Releases dopiero po zbudowaniu go przez workflow
 GitHub Actions. Program jest niepodpisany, więc SmartScreen
 może pokazać ostrzeżenie: „Więcej informacji → Uruchom mimo to". To główny punkt wejścia do gry: start, instalacja, instancje,
 wersje, mody i paczki, ustawienia widoku, serwery, logi i ustawienia
 launchera w jednym nowoczesnym, ciemnym polskim interfejsie.
+
+Wersja 1.2.3 dodaje porządne logi diagnostyczne i dalszą optymalizację.
+Launcher zapisuje każdy etap (start, odświeżanie, polecenia oficjalnego
+Horizona z czasem i kodem wyjścia, instalację zoomu, GRAJ krok po kroku,
+błędy i paniki) do `%APPDATA%\HorizonLauncherPlus\logs\launcher.log`
+(rotacja: maks. 3 pliki po 2 MiB, zapis asynchroniczny, tokeny/hasła/kody
+maskowane). Po nieprawidłowym zamknięciu następny start o tym informuje
+i proponuje otwarcie folderu logów. W sekcji „Logi i diagnostyka” są
+przyciski „Kopiuj raport diagnostyczny” i „Zapisz raport do wysłania”
+(jeden plik .txt ze statusem, czasami operacji, ostatnimi błędami i ogonem
+logu), podgląd logu, folder logów i czyszczenie. Optymalizacje: cache
+pędzli/piór GDI, mniej pasów gradientu, layout pomijający niezmienione
+kontrolki i jedno odmalowanie, przełączanie sekcji tylko ze zmianą
+widoczności, hash sygnatur list, limit rozmiaru wyjścia CLI i odczytu
+logów, timeouty poleceń pomocniczych, recover panik w goroutine'ach
+i obsłudze komunikatów oraz watchdog zacięć UI (ostrzeżenie w logu po
+3 s bez odpowiedzi, z ostatnią operacją).
 
 Wersja 1.2.2 naprawia odrzucanie wbudowanego zoomu przez aktualny
 Horizon (komunikat „doesn't say what it uses”): paczka zoomu zawiera

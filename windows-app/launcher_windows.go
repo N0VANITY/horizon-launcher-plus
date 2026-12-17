@@ -495,14 +495,19 @@ const (
 	idHostedForget  = 4612
 	idHostedRefresh = 4613
 
-	idLogGame     = 4701
-	idLogLauncher = 4702
-	idLogCrash    = 4703
-	idLogCopy     = 4704
-	idLogOpenDir  = 4705
-	idSelfTest    = 4706
-	idBenchmark   = 4707
-	idSystemInfo  = 4708
+	idLogGame       = 4701
+	idLogLauncher   = 4702
+	idLogCrash      = 4703
+	idLogCopy       = 4704
+	idLogOpenDir    = 4705
+	idSelfTest      = 4706
+	idBenchmark     = 4707
+	idSystemInfo    = 4708
+	idLogOwn        = 4709
+	idLogReportCopy = 4710
+	idLogReportSave = 4711
+	idLogClear      = 4712
+	idLogOpenOwnDir = 4713
 
 	idSetSave        = 4801
 	idSetPickCLI     = 4802
@@ -527,6 +532,10 @@ type ctl struct {
 	x, y     int32
 	w, h     int32
 	fontRole int
+	visible  bool
+	// Ostatni zastosowany prostokąt — layout pomija niezmienione kontrolki.
+	lastX, lastY, lastW, lastH int32
+	laidOut                    bool
 }
 
 type cardSpec struct {
@@ -551,6 +560,9 @@ type launcherApp struct {
 	cards   []cardSpec
 
 	building    bool
+	ctlByHwnd   map[uintptr]int
+	prevCrash   bool
+	startedAt   time.Time
 	layoutScale float64
 	layoutOffX  int32
 	layoutOffY  int32
@@ -651,11 +663,17 @@ func (a *launcherApp) register(hwnd uintptr, section int) uintptr {
 		w: rc.Right - rc.Left, h: rc.Bottom - rc.Top,
 		fontRole: role,
 	})
+	if a.ctlByHwnd == nil {
+		a.ctlByHwnd = map[uintptr]int{}
+	}
+	a.ctlByHwnd[hwnd] = len(a.ctls) - 1
 	return hwnd
 }
 
 func (a *launcherApp) trackAlways(hwnd uintptr) uintptr {
-	return a.register(hwnd, -1)
+	a.register(hwnd, -1)
+	a.ctls[len(a.ctls)-1].visible = true // sidebar tworzony z wsVisible
+	return hwnd
 }
 
 func (a *launcherApp) addCard(section int, x, y, w, h int32, accent bool) {
@@ -710,7 +728,9 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 			}
 		}
 	}
-	for _, c := range a.ctls {
+	moved := 0
+	for i := range a.ctls {
+		c := &a.ctls[i]
 		if c.section != -1 && c.section != a.section {
 			continue // ukryte sekcje układamy dopiero przy wejściu
 		}
@@ -724,10 +744,18 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 		if h < 1 {
 			h = 1
 		}
+		if c.laidOut && c.lastX == x && c.lastY == y && c.lastW == w && c.lastH == h {
+			continue // bez zmian — zero wywołań Win32 i repaintów
+		}
+		c.lastX, c.lastY, c.lastW, c.lastH, c.laidOut = x, y, w, h, true
+		// Repaint=0: jedno wspólne odmalowanie na końcu zamiast per kontrolka.
 		proc(user32, "MoveWindow").Call(c.hwnd,
-			uintptr(x), uintptr(y), uintptr(w), uintptr(h), 1)
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0)
+		moved++
 	}
-	proc(user32, "RedrawWindow").Call(a.hwnd, 0, 0, 0x0185)
+	if moved > 0 || fontScaleChanged {
+		proc(user32, "RedrawWindow").Call(a.hwnd, 0, 0, 0x0185)
+	}
 }
 
 // designPoint przelicza punkt klienta okna na współrzędne projektowe.
@@ -757,18 +785,32 @@ func (a *launcherApp) setStatus(text string) { setText(a.statusLabel, text) }
 
 func (a *launcherApp) switchSection(section int) {
 	changed := a.section != section
+	oldSection := a.section
 	a.section = section
 	if changed {
+		diagInfo("ui", "sekcja: %s", sectionPlainNames[section])
+		diagSetOp("sekcja:" + sectionPlainNames[section])
 		a.layoutDirty = true
 		if a.layoutW > 0 && a.layoutH > 0 {
 			a.layoutControls(a.layoutW, a.layoutH)
 		}
 	}
-	for _, c := range a.ctls {
-		showWindow(c.hwnd, c.section == -1 || c.section == section)
+	// Pokazujemy/ukrywamy tylko kontrolki, których widoczność się zmienia
+	// (wcześniej ~150 wywołań ShowWindow przy każdej zmianie sekcji).
+	for i := range a.ctls {
+		c := &a.ctls[i]
+		want := c.section == -1 || c.section == section
+		if c.visible != want {
+			c.visible = want
+			showWindow(c.hwnd, want)
+		}
 	}
-	for _, btn := range a.navBtns {
-		proc(user32, "InvalidateRect").Call(btn, 0, 1)
+	if changed {
+		for _, idx := range []int{oldSection, section} {
+			if idx >= 0 && idx < len(a.navBtns) {
+				proc(user32, "InvalidateRect").Call(a.navBtns[idx], 0, 1)
+			}
+		}
 	}
 	// ERASE + ALLCHILDREN: samo InvalidateRect rodzica potrafi pod Wine
 	// zamalować dzieci tłem, jeśli nie zostaną ponownie odmalowane.
@@ -781,6 +823,9 @@ func (a *launcherApp) switchSection(section int) {
 	}
 	if section == secServers {
 		a.refreshServers(false)
+	}
+	if section == secLogs {
+		a.refreshOwnLog()
 	}
 }
 
@@ -813,19 +858,38 @@ func (a *launcherApp) updateBusyUI() {
 func (a *launcherApp) runAsync(label string,
 	work func() (string, error), after func(msg string, err error)) {
 	if a.busy {
+		diagWarn("zadanie", "odrzucono (poprzednie trwa): %s", label)
 		a.setStatus("Poczekaj — poprzednie zadanie jeszcze trwa.")
 		return
 	}
 	a.busy = true
 	a.setStatus(label)
 	a.updateBusyUI()
-	go func() {
-		msg, err := work()
+	diagInfo("zadanie", "start: %s", label)
+	diagSetOp(label)
+	started := time.Now()
+	guardGo("zadanie:"+label, func() {
+		var msg string
+		var err error
+		if workErr := guard("zadanie:"+label, func() error {
+			msg, err = work()
+			return nil
+		}); workErr != nil {
+			err = workErr
+		}
+		diagTimed("zadanie:"+label, started, err)
 		a.mu.Lock()
 		a.pending = append(a.pending, jobDone{msg: msg, err: err, after: after, releasesBusy: true})
 		a.mu.Unlock()
 		proc(user32, "PostMessageW").Call(a.hwnd, wmJobDone, 0, 0)
-	}()
+	}, func(err error) {
+		a.postToUI(func(string, error) {
+			a.busy = false
+			a.updateBusyUI()
+			a.setStatus("Błąd: " + err.Error())
+			messageBox(a.hwnd, err.Error(), "Błąd", mbOK|mbIconError)
+		})
+	})
 }
 
 func (a *launcherApp) handleJobs() {
@@ -839,7 +903,13 @@ func (a *launcherApp) handleJobs() {
 			a.updateBusyUI()
 		}
 		if job.after != nil {
-			job.after(job.msg, job.err)
+			if err := guard("ui:callback", func() error {
+				job.after(job.msg, job.err)
+				return nil
+			}); err != nil {
+				a.setStatus("Błąd: " + err.Error())
+				messageBox(a.hwnd, err.Error(), "Błąd", mbOK|mbIconError)
+			}
 		} else if job.err != nil {
 			a.setStatus("Błąd: " + job.err.Error())
 			messageBox(a.hwnd, job.err.Error(), "Błąd", mbOK|mbIconError)
@@ -903,7 +973,9 @@ func (a *launcherApp) selectedInstance() (InstanceCandidate, bool) {
 
 func (a *launcherApp) saveSettings() {
 	a.settings.HorizonCLIPath = a.cli
-	_ = saveLauncherSettings(a.settingsFile, a.settings)
+	if err := saveLauncherSettings(a.settingsFile, a.settings); err != nil {
+		diagError("ustawienia", "zapis ustawień nieudany: %v", err)
+	}
 }
 
 // ---------- budowanie kontrolek ----------
@@ -980,14 +1052,26 @@ func (a *launcherApp) check(section int, text string, x, y, w int32, id int) uin
 	return a.register(hwnd, section)
 }
 
-var lastFillSignature = map[uintptr]string{}
+var lastFillSignature = map[uintptr]uint64{}
 
-func fillSignature(items []string, selected int) string {
-	return strings.Join(items, "\x00") + "\x01" + string(rune(selected+1))
+// fillSignature: hash FNV zamiast łączenia całej listy w jeden string
+// przy każdym odświeżeniu (mniej alokacji przy długich listach modów).
+func fillSignature(items []string, selected int) uint64 {
+	h := uint64(1469598103934665603)
+	mix := func(b byte) { h ^= uint64(b); h *= 1099511628211 }
+	for _, item := range items {
+		for i := 0; i < len(item); i++ {
+			mix(item[i])
+		}
+		mix(0)
+	}
+	mix(byte(selected + 1))
+	mix(byte((selected + 1) >> 8))
+	return h
 }
 
 func fillCombo(hwnd uintptr, items []string, selected int) {
-	sig := "combo:" + fillSignature(items, selected)
+	sig := fillSignature(items, selected) ^ 0xC0B0
 	if lastFillSignature[hwnd] == sig {
 		return
 	}
@@ -1010,7 +1094,7 @@ func comboSel(hwnd uintptr) int {
 }
 
 func fillList(hwnd uintptr, items []string) {
-	sig := "list:" + fillSignature(items, 0)
+	sig := fillSignature(items, 0) ^ 0x1157
 	if lastFillSignature[hwnd] == sig {
 		return
 	}

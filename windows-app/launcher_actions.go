@@ -191,6 +191,10 @@ func (a *launcherApp) play(server, joinCode string) {
 		}
 		useZoom = false
 	}
+	diagInfo("graj", "GRAJ: instancja=%s (CLI: %s) wersja=%s konto=%s serwer=%s kod=%s zoom=%v",
+		inst.DisplayName(), inst.CLIArgName(), firstNonEmpty(version, "latest"),
+		firstNonEmpty(account, "(domyślne)"), server,
+		map[bool]string{true: "***", false: ""}[joinCode != ""], useZoom)
 	req := playRequest{
 		cli: a.cli, inst: inst,
 		instances: append([]InstanceCandidate(nil), a.instances...),
@@ -204,10 +208,13 @@ func (a *launcherApp) play(server, joinCode string) {
 	if a.settings.WhilePlaying == "minimize" {
 		proc(user32, "ShowWindow").Call(a.hwnd, 6) // SW_MINIMIZE
 	}
-	go a.playInBackground(req)
+	guardGo("graj", func() { a.playInBackground(req) }, func(err error) {
+		a.playFailed("Gra nie wystartowała", err.Error())
+	})
 }
 
 func (a *launcherApp) playFailed(title, message string) {
+	diagError("graj", "niepowodzenie: %s — %s", title, truncateForLog(message, 1000))
 	a.postToUI(func(string, error) {
 		a.gameRunning = false
 		a.updateBusyUI()
@@ -221,6 +228,9 @@ func (a *launcherApp) playFailed(title, message string) {
 }
 
 func (a *launcherApp) playInBackground(req playRequest) {
+	playStarted := time.Now()
+	defer diagTimed("graj:przygotowanie", playStarted, nil)
+	diagInfo("graj", "etap 1/4: weryfikacja instancji w oficjalnym CLI")
 	// 1) Authoritative instance list — never send a GUI label to the CLI.
 	inst := req.inst
 	res := runHorizonCLI(req.cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
@@ -265,13 +275,22 @@ func (a *launcherApp) playInBackground(req playRequest) {
 	// 2) Built-in zoom: install in background, build via official CLI.
 	buildZoom := false
 	if req.useZoom && inst.Path != "" {
-		if _, err := installBuiltinZoom(inst.Path); err != nil {
+		diagInfo("graj", "etap 2/4: instalacja/migracja wbudowanego zoomu")
+		zoomStarted := time.Now()
+		zoomStatus, zoomErr := installBuiltinZoom(inst.Path)
+		diagTimed("zoom:instalacja", zoomStarted, zoomErr)
+		if zoomErr == nil {
+			diagInfo("zoom", "status po instalacji: %s", zoomStatus.Describe())
+		}
+		if zoomErr != nil {
+			err := zoomErr
 			zoomErr := err
 			a.postToUI(func(string, error) {
 				if confirmBox(a.hwnd, "Wbudowany zoom",
 					zoomErr.Error()+"\n\nUruchomić grę mimo to, bez wbudowanego zoomu?") {
 					req.useZoom = false
-					go a.launchGame(req, inst, false, cliInstances)
+					guardGo("graj", func() { a.launchGame(req, inst, false, cliInstances) },
+						func(err error) { a.playFailed("Gra nie wystartowała", err.Error()) })
 				} else {
 					a.gameRunning = false
 					a.updateBusyUI()
@@ -288,6 +307,7 @@ func (a *launcherApp) playInBackground(req playRequest) {
 func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 	buildZoom bool, cliInstances []CLIInstance) {
 	if buildZoom {
+		diagInfo("graj", "etap 3/4: budowa modów (native-build) przez oficjalny Horizon")
 		build := runHorizonCLI(req.cli, 20*time.Minute,
 			horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
 		if build.Err != nil && isNoInstanceError(build.Output) {
@@ -304,7 +324,8 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 					zoomBuildFailureMessage(build.Output)+
 						"\n\nUruchomić grę mimo to, bez wbudowanego zoomu?") {
 					req.useZoom = false
-					go a.playWithoutZoom(req, inst, cliInstances)
+					guardGo("graj", func() { a.playWithoutZoom(req, inst, cliInstances) },
+						func(err error) { a.playFailed("Gra nie wystartowała", err.Error()) })
 				} else {
 					a.gameRunning = false
 					a.updateBusyUI()
@@ -323,9 +344,24 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 		}
 	}
 	args := playArgs(inst.CLIArgName(), req.version, req.account, req.server, req.joinCode, "")
+	diagInfo("graj", "etap 4/4: start gry: horizon-launcher %s", strings.Join(args, " "))
+	diagSetOp("graj:start-procesu")
+	playProcStarted := time.Now()
 	cmd := exec.Command(req.cli, args...)
-	out, err := cmd.CombinedOutput()
-	output := strings.TrimSpace(string(out))
+	buf := newCappedBuffer(256 << 10)
+	cmd.Stdout = buf
+	cmd.Stderr = buf
+	err := cmd.Start()
+	if err == nil && cmd.Process != nil {
+		diagInfo("graj", "proces oficjalnego launchera uruchomiony (pid=%d) po %s",
+			cmd.Process.Pid, time.Since(playProcStarted).Round(time.Millisecond))
+		err = cmd.Wait()
+	}
+	diagTimed("graj:proces-launchera", playProcStarted, err)
+	output := strings.TrimSpace(buf.String())
+	if output != "" {
+		diagInfo("graj", "wyjście oficjalnego launchera: %s", truncateForLog(output, 2000))
+	}
 	if err != nil && isNoInstanceError(output) {
 		if len(cliInstances) == 0 {
 			res := runHorizonCLI(req.cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
@@ -368,6 +404,7 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 // przebudowuje pozostałe mody oficjalnym CLI i dopiero wtedy gra.
 func (a *launcherApp) playWithoutZoom(req playRequest, inst InstanceCandidate,
 	cliInstances []CLIInstance) {
+	diagWarn("graj", "kontynuacja bez wbudowanego zoomu (wyłączam go i przebudowuję mody)")
 	if inst.Path != "" {
 		if err := setModEnabled(inst.Path, builtinZoomModID, false); err != nil {
 			a.playFailed("Wbudowany zoom",
@@ -496,7 +533,7 @@ func (a *launcherApp) checkUpdates(announce bool) {
 	if announce {
 		a.setStatus("Sprawdzam aktualizacje Horizona…")
 	}
-	go func() {
+	guardGo("aktualizacje", func() {
 		res := runHorizonCLI(cli, 2*time.Minute, horizonCLIArgs("update-check", nil)...)
 		a.postToUI(func(string, error) {
 			a.updateCheck = false
@@ -513,7 +550,9 @@ func (a *launcherApp) checkUpdates(announce bool) {
 					mbOK|mbIconInformation)
 			}
 		})
-	}()
+	}, func(err error) {
+		a.postToUI(func(string, error) { a.updateCheck = false })
+	})
 }
 
 func (a *launcherApp) cliSimple(label string, timeout time.Duration,
@@ -1400,6 +1439,48 @@ func (a *launcherApp) serversAction(id int) {
 func (a *launcherApp) logsAction(id int) {
 	inst, _ := a.selectedInstance()
 	switch id {
+	case idLogOwn:
+		a.refreshOwnLog()
+		a.setStatus("Log tego launchera (ostatnie 200 wpisów).")
+	case idLogReportCopy:
+		report := buildDiagnosticReport(a.diagnosticStatus())
+		setText(a.logEdit, crlf(report))
+		if copyToClipboard(report) {
+			a.setStatus("Skopiowano raport diagnostyczny — wklej go w czacie.")
+			diagInfo("raport", "raport skopiowany do schowka (%d znaków)", len(report))
+		} else {
+			a.setStatus("Nie udało się skopiować raportu — użyj „Zapisz raport”.")
+		}
+	case idLogReportSave:
+		status := a.diagnosticStatus()
+		a.runAsync("Zapisuję raport diagnostyczny…", func() (string, error) {
+			return saveDiagnosticReport(status)
+		}, func(msg string, err error) {
+			if err != nil {
+				a.setStatus("Nie udało się zapisać raportu: " + err.Error())
+				messageBox(a.hwnd, err.Error(), "Raport diagnostyczny", mbOK|mbIconError)
+				return
+			}
+			setText(a.logEdit, crlf("Zapisano raport diagnostyczny:\n"+msg+
+				"\n\nWyślij ten plik .txt w czacie (jako załącznik), a będzie wiadomo, na którym etapie wystąpił błąd."))
+			a.setStatus("Zapisano raport: " + msg)
+			openPath(filepath.Dir(msg))
+		})
+	case idLogOpenOwnDir:
+		dir := diagLogsDir(launcherDataDir(a.env, a.home))
+		_ = os.MkdirAll(dir, 0o755)
+		diagInfo("logi", "otwarto folder logów: %s", dir)
+		openPath(dir)
+	case idLogClear:
+		if confirmBox(a.hwnd, "Wyczyścić logi?",
+			"Usunąć stare pliki logu tego launchera? Bieżący log zacznie się od znacznika czyszczenia. Raporty diagnostyczne zostaną.") {
+			if err := clearDiagLogs(); err != nil {
+				a.setStatus("Nie udało się wyczyścić logów: " + err.Error())
+			} else {
+				a.setStatus("Logi wyczyszczone.")
+				a.refreshOwnLog()
+			}
+		}
 	case idLogGame:
 		if a.cli != "" {
 			a.cliAsync("Pobieram log gry…", time.Minute,
@@ -1446,7 +1527,7 @@ func (a *launcherApp) logsAction(id int) {
 			a.setStatus("Nie udało się skopiować logu.")
 		}
 	case idLogOpenDir:
-		dir := filepath.Join(inst.Path, "logs")
+		dir := diagLogsDir(launcherDataDir(a.env, a.home))
 		_ = os.MkdirAll(dir, 0o755)
 		openPath(dir)
 	case idSelfTest:

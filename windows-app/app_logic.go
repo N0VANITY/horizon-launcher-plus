@@ -5,6 +5,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -311,10 +312,23 @@ func findHorizonCLI(env map[string]string,
 
 type cliRunner func(name string, args ...string) (string, error)
 
+// defaultCLIRunner ma limit czasu i limituje wyjście — wcześniej wiszące
+// polecenie CLI blokowało operację bez śladu w logu.
 func defaultCLIRunner(name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	diagInfo("cli", "start (pomocnicze): %s %s", filepath.Base(name), strings.Join(args, " "))
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	buf := newCappedBuffer(256 << 10)
+	cmd.Stdout = buf
+	cmd.Stderr = buf
+	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("polecenie przekroczyło limit czasu (5m): %s", strings.Join(args, " "))
+	}
+	diagTimed("cli:"+strings.Join(args, " "), started, err)
+	return buf.String(), err
 }
 
 // ---------- instalacja jednym przyciskiem ----------
