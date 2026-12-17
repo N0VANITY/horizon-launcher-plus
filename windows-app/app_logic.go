@@ -20,13 +20,19 @@ import (
 // ---------- wykrywanie instancji ----------
 
 type InstanceCandidate struct {
-	Path       string
-	Name       string
-	Source     string
-	HasOptions bool
+	Path        string
+	Name        string // nazwa wyświetlana w GUI (może być „Horizon (główna)”)
+	CLIName     string // prawdziwa nazwa znana oficjalnemu CLI
+	CLIID       string // prawdziwe id znane oficjalnemu CLI (jeśli podaje)
+	CLISelected bool
+	CLIResolved bool // potwierdzona przez `instance list`
+	IsMain      bool
+	Source      string
+	HasOptions  bool
 }
 
-func (c InstanceCandidate) Label() string { return c.Name + " — " + c.Path }
+// Label is GUI-only and intentionally path-free on the Start screen.
+func (c InstanceCandidate) Label() string { return c.DisplayName() }
 
 func looksLikeInstance(path string) bool {
 	info, err := os.Stat(path)
@@ -131,7 +137,7 @@ func discoverInstances(env map[string]string, home string) []InstanceCandidate {
 			continue
 		}
 		names := namesFromInstancesJSON(root.path)
-		register := func(path, defaultName, source string) {
+		register := func(path, defaultName, cliName, source string, isMain bool) {
 			key := path
 			if resolved, err := filepath.EvalSymlinks(path); err == nil {
 				key = resolved
@@ -143,12 +149,15 @@ func discoverInstances(env map[string]string, home string) []InstanceCandidate {
 			if name == "" {
 				name = defaultName
 			}
+			if cliName == "" {
+				cliName = sanitizeCLIInstanceName(name)
+			}
 			_, optionsErr := os.Stat(filepath.Join(path, "options.txt"))
-			found[key] = InstanceCandidate{Path: path, Name: name,
-				Source: source, HasOptions: optionsErr == nil}
+			found[key] = InstanceCandidate{Path: path, Name: name, CLIName: cliName,
+				IsMain: isMain, Source: source, HasOptions: optionsErr == nil}
 		}
 		if looksLikeInstance(root.path) {
-			register(root.path, "Horizon (główna)", root.source)
+			register(root.path, fakeMainInstanceName, "Horizon", root.source, true)
 		}
 		instancesDir := filepath.Join(root.path, "instances")
 		children, _ := os.ReadDir(instancesDir)
@@ -161,14 +170,14 @@ func discoverInstances(env map[string]string, home string) []InstanceCandidate {
 			}
 			childPath := filepath.Join(instancesDir, child.Name())
 			if looksLikeInstance(childPath) {
-				register(childPath, child.Name(), root.source+`\instances`)
+				register(childPath, child.Name(), child.Name(), root.source+`\instances`, false)
 				continue
 			}
 			subs, _ := os.ReadDir(childPath)
 			for _, sub := range subs {
 				if sub.IsDir() && looksLikeInstance(filepath.Join(childPath, sub.Name())) {
-					register(filepath.Join(childPath, sub.Name()), child.Name(),
-						root.source+`\instances`)
+					register(filepath.Join(childPath, sub.Name()), child.Name(), child.Name(),
+						root.source+`\instances`, false)
 				}
 			}
 		}
@@ -178,8 +187,8 @@ func discoverInstances(env map[string]string, home string) []InstanceCandidate {
 		result = append(result, c)
 	}
 	sort.Slice(result, func(i, j int) bool {
-		iMain := strings.Contains(result[i].Name, "główna")
-		jMain := strings.Contains(result[j].Name, "główna")
+		iMain := result[i].IsMain
+		jMain := result[j].IsMain
 		if iMain != jMain {
 			return iMain
 		}

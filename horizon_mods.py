@@ -1028,7 +1028,7 @@ def list_installed(instance: Path) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 BUILTIN_ZOOM_MOD_ID = "horizon_plus_zoom"
-BUILTIN_ZOOM_VERSION = "1.2.0"
+BUILTIN_ZOOM_VERSION = "1.2.1"
 BUILTIN_ZOOM_KEY = "C"
 BUILTIN_ZOOM_START = 4.0
 BUILTIN_ZOOM_MIN = 1.25

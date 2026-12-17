@@ -84,12 +84,12 @@ func gradientRoundRect(hdc uintptr, rc rect, radius int32, from, to uintptr) {
 	if width < 1 {
 		width = 1
 	}
-	steps := int(width / 3)
-	if steps < 12 {
-		steps = 12
+	steps := int(width / 12)
+	if steps < 8 {
+		steps = 8
 	}
-	if steps > 96 {
-		steps = 96
+	if steps > 32 {
+		steps = 32
 	}
 	for i := 0; i < steps; i++ {
 		x0 := rc.Left + int32(float64(width)*float64(i)/float64(steps))
@@ -291,11 +291,11 @@ func drawBackground(hdc uintptr, client rect) {
 		scale = uiScale
 	}
 	// Delikatny pionowy gradient tła treści.
-	for i := 0; i < 24; i++ {
-		y0 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i)/24)
-		y1 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i+1)/24) + 1
+	for i := 0; i < 10; i++ {
+		y0 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i)/10)
+		y1 := client.Top + int32(float64(client.Bottom-client.Top)*float64(i+1)/10) + 1
 		fillRectColor(hdc, rect{client.Left, y0, client.Right, y1},
-			mixColor(colBG, 0x24150E, float64(i)/23*0.55))
+			mixColor(colBG, 0x24150E, float64(i)/9*0.55))
 	}
 	// Sidebar.
 	side := app.scaledRect(0, 0, 208, designH)
@@ -354,7 +354,6 @@ func handleCommand(id, code int) {
 		a.signIn()
 	case idRefreshStatus:
 		a.refreshAll(true)
-		a.setStatus("Odświeżam status…")
 	case idAccountSelect:
 		a.accountAction("account-select")
 	case idAccountRefresh:
@@ -383,12 +382,14 @@ func handleCommand(id, code int) {
 			idx := comboSel(a.homeInstanceCombo)
 			if idx >= 0 && idx < len(a.instances) {
 				a.settings.SelectedInstancePath = a.instances[idx].Path
-				a.settings.SelectedInstanceName = a.instances[idx].Name
+				a.settings.SelectedInstanceName = a.instances[idx].DisplayName()
+				a.settings.SelectedInstanceCLI = a.instances[idx].CLIArgName()
 				a.saveSettings()
+				a.modsDirty = true
+				a.gameDirty = true
 				a.refreshInstanceControls()
-				a.refreshModsAndPacks()
-				a.refreshGameSettings()
 				a.updateHomeStatus()
+				a.requestScan()
 			}
 		}
 	case idHomeVersionCombo:
@@ -450,11 +451,14 @@ func handleCommand(id, code int) {
 			idx := listSel(a.instList)
 			if idx >= 0 && idx < len(a.instances) {
 				inst := a.instances[idx]
-				_, message := validateInstance(inst.Path)
+				detail := "Szczegóły pojawią się po odświeżeniu statusu."
+				if scan, ok := a.scanCache[normalizeInstancePath(inst.Path)]; ok && scan.Known {
+					detail = fmt.Sprintf("%s\n\nMody: %d zainstalowanych\nŚwiaty: %s",
+						scan.ValidateMsg, len(scan.Mods), strings.Join(scan.Worlds, ", "))
+				}
 				setText(a.instInfo, crlf(fmt.Sprintf(
-					"Nazwa: %s\nFolder: %s\nŹródło wykrycia: %s\n%s\n\nMody: %d zainstalowanych\nŚwiaty: %s",
-					inst.Name, inst.Path, inst.Source, message,
-					len(listInstalled(inst.Path)), strings.Join(listWorlds(inst.Path), ", "))))
+					"Nazwa: %s\nNazwa w oficjalnym CLI: %s\nFolder: %s\nŹródło wykrycia: %s\n\n%s",
+					inst.DisplayName(), inst.CLIArgName(), inst.Path, inst.Source, detail)))
 			}
 		}
 	case idInstCreate, idInstClone, idInstRename, idInstDelete, idInstSelect,
@@ -465,7 +469,7 @@ func handleCommand(id, code int) {
 		a.versionAction(id)
 	case idPackKindCombo:
 		if code == cbnSelChange {
-			a.refreshModsAndPacks()
+			a.renderModsAndPacks()
 		}
 	case idWorldCombo:
 		if code == cbnSelChange {
@@ -525,24 +529,23 @@ func wndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 		if app != nil {
 			var pt point
 			proc(user32, "GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
-			hovered, _, _ := proc(user32, "WindowFromPoint").Call(
-				uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
-			isButton := false
-			for _, c := range app.ctls {
-				if c.hwnd == hovered {
-					isButton = getClassName(hovered) == "Button"
-				}
-			}
-			if !isButton {
-				hovered = 0
-			}
 			focused, _, _ := proc(user32, "GetFocus").Call()
-			if hovered != app.hoveredBtn || focused != app.focusedBtn {
-				oldHover, oldFocus := app.hoveredBtn, app.focusedBtn
-				app.hoveredBtn, app.focusedBtn = hovered, focused
-				for _, h := range []uintptr{oldHover, hovered, oldFocus, focused} {
-					if h != 0 {
-						proc(user32, "InvalidateRect").Call(h, 0, 1)
+			if pt != app.lastCursor || focused != app.focusedBtn {
+				app.lastCursor = pt
+				hovered, _, _ := proc(user32, "WindowFromPoint").Call(
+					uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
+				if !app.buttonSet[hovered] {
+					hovered = 0
+				}
+				if hovered != app.hoveredBtn || focused != app.focusedBtn {
+					oldHover, oldFocus := app.hoveredBtn, app.focusedBtn
+					app.hoveredBtn, app.focusedBtn = hovered, focused
+					seen := map[uintptr]bool{}
+					for _, h := range []uintptr{oldHover, hovered, oldFocus, focused} {
+						if h != 0 && !seen[h] {
+							seen[h] = true
+							proc(user32, "InvalidateRect").Call(h, 0, 1)
+						}
 					}
 				}
 			}
@@ -892,7 +895,7 @@ func main() {
 	var client rect
 	proc(user32, "GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&client)))
 	app.layoutControls(client.Right, client.Bottom)
-	proc(user32, "SetTimer").Call(hwnd, 1, 50, 0)
+	proc(user32, "SetTimer").Call(hwnd, 1, 120, 0)
 	proc(user32, "ShowWindow").Call(hwnd, swShow)
 	proc(user32, "UpdateWindow").Call(hwnd)
 	if len(args) > 1 && args[0] == "--section" {

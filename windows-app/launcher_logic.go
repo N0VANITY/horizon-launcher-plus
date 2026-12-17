@@ -28,7 +28,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.2.0"
+const launcherVersion = "1.2.1"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
@@ -36,6 +36,7 @@ const launcherName = "Horizon Launcher Plus"
 type LauncherSettings struct {
 	SelectedInstancePath string   `json:"selected_instance_path"`
 	SelectedInstanceName string   `json:"selected_instance_name"`
+	SelectedInstanceCLI  string   `json:"selected_instance_cli,omitempty"`
 	SelectedVersion      string   `json:"selected_version"`
 	SelectedAccount      string   `json:"selected_account"`
 	Preset               string   `json:"preset"`
@@ -102,10 +103,24 @@ func loadLauncherSettings(path string) (LauncherSettings, error) {
 	if settings.WhilePlaying != "minimize" {
 		settings.WhilePlaying = "stay"
 	}
+	migrateLauncherSettings(&settings)
 	return settings, nil
 }
 
+// migrateLauncherSettings repairs settings written by <=1.2.0, where the
+// GUI label "Horizon (główna)" could be stored as if it were a CLI name.
+func migrateLauncherSettings(settings *LauncherSettings) {
+	if settings.SelectedInstanceName == fakeMainInstanceName {
+		settings.SelectedInstanceName = "Horizon"
+	}
+	settings.SelectedInstanceCLI = sanitizeCLIInstanceName(settings.SelectedInstanceCLI)
+	if settings.SelectedInstanceCLI == "" && settings.SelectedInstanceName == "Horizon" {
+		settings.SelectedInstanceCLI = "Horizon"
+	}
+}
+
 func saveLauncherSettings(path string, settings LauncherSettings) error {
+	migrateLauncherSettings(&settings)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -156,6 +171,11 @@ func runHorizonCLI(cli string, timeout time.Duration, args ...string) cliResult 
 
 // horizonCLIArgs buduje argumenty poleceń CLI (osobna funkcja = testowalna).
 func horizonCLIArgs(command string, params map[string]string) []string {
+	if params != nil && params["instance"] != "" {
+		// Last line of defence: a GUI label must never reach Horizon CLI.
+		params = cloneStringMap(params)
+		params["instance"] = sanitizeCLIInstanceName(params["instance"])
+	}
 	switch command {
 	case "account-list":
 		return []string{"account", "list", "--json"}
@@ -365,8 +385,17 @@ func horizonCLIArgs(command string, params map[string]string) []string {
 	return nil
 }
 
+func cloneStringMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 // playArgs buduje argumenty uruchomienia gry przez oficjalny launcher.
 func playArgs(instance, version, account, server, joinCode, world string) []string {
+	instance = sanitizeCLIInstanceName(instance)
 	args := []string{"play"}
 	if instance != "" {
 		args = append(args, "--instance", instance)
@@ -1490,6 +1519,27 @@ func runLauncherSelfTest() (string, error) {
 		return strings.Join(lines, "\n"), err
 	}
 	_ = step("instalacja moda z konwersją i cache", nil)
+
+	// Regresja 1.2.1: etykieta GUI „Horizon (główna)” nigdy nie trafia do CLI.
+	mainInst := InstanceCandidate{Path: horizonHome, Name: fakeMainInstanceName, IsMain: true}
+	cliInst := parseCLIInstances(`[{"name":"Horizon","selected":true}]`)
+	reconciled := reconcileInstances([]InstanceCandidate{mainInst}, cliInst)
+	if len(reconciled) != 1 || reconciled[0].CLIArgName() != "Horizon" ||
+		strings.Contains(strings.Join(playArgs(reconciled[0].CLIArgName(), "", "", "", "", ""), " "),
+			fakeMainInstanceName) {
+		err = fmt.Errorf("instancja główna: %+v", reconciled)
+		_ = step("instancja główna używa nazwy CLI Horizon", err)
+		return strings.Join(lines, "\n"), err
+	}
+	_ = step("instancja główna używa nazwy CLI Horizon (nie etykiety GUI)", nil)
+	gate := refreshGate{ttl: 30 * time.Second}
+	now := time.Unix(1000, 0)
+	if !gate.begin(now, true, false) || gate.begin(now, true, true) || gate.calls != 1 {
+		err = fmt.Errorf("refresh gate: %+v", gate)
+		_ = step("łączenie powtórnych odświeżeń (cache/debounce)", err)
+		return strings.Join(lines, "\n"), err
+	}
+	_ = step("łączenie powtórnych odświeżeń (cache/debounce)", nil)
 
 	// Wbudowany zoom: instalacja, włączenie, idempotencja, logika scrolla.
 	zst, zerr := installBuiltinZoom(instPath)

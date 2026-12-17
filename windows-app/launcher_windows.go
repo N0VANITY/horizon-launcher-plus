@@ -213,11 +213,15 @@ func sendMessage(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 	return r
 }
 
+var lastControlText = map[uintptr]string{}
+
 func setText(hwnd uintptr, text string) {
-	if hwnd != 0 {
-		proc(user32, "SetWindowTextW").Call(hwnd,
-			uintptr(unsafe.Pointer(utf16Ptr(text))))
+	if hwnd == 0 || lastControlText[hwnd] == text {
+		return
 	}
+	lastControlText[hwnd] = text
+	proc(user32, "SetWindowTextW").Call(hwnd,
+		uintptr(unsafe.Pointer(utf16Ptr(text))))
 }
 
 func getText(hwnd uintptr) string {
@@ -533,9 +537,10 @@ type cardSpec struct {
 }
 
 type jobDone struct {
-	msg   string
-	err   error
-	after func(msg string, err error)
+	msg          string
+	err          error
+	after        func(msg string, err error)
+	releasesBusy bool
 }
 
 type launcherApp struct {
@@ -551,6 +556,11 @@ type launcherApp struct {
 	layoutOffY  int32
 	hoveredBtn  uintptr
 	focusedBtn  uintptr
+	buttonSet   map[uintptr]bool
+	lastCursor  point
+	layoutW     int32
+	layoutH     int32
+	layoutDirty bool
 
 	env          map[string]string
 	home         string
@@ -558,16 +568,27 @@ type launcherApp struct {
 	settingsFile string
 	cli          string
 
-	instances []InstanceCandidate
-	accounts  []AccountInfo
-	versions  []string
-	mods      []InstalledMod
-	packs     []PackInfo
-	datapacks []PackInfo
-	worlds    []string
-	servers   []Server
-	hosted    []string
-	backups   []string
+	instances    []InstanceCandidate
+	cliInstances []CLIInstance
+	accounts     []AccountInfo
+	versions     []string
+	accountKnown bool
+	homeScan     instanceScan
+	scanCache    map[string]instanceScan
+	modsDirty    bool
+	gameDirty    bool
+	refreshGate  refreshGate
+	remoteGate   refreshGate
+	scanGate     refreshGate
+	loading      bool
+	updateCheck  bool
+	mods         []InstalledMod
+	packs        []PackInfo
+	datapacks    []PackInfo
+	worlds       []string
+	servers      []Server
+	hosted       []string
+	backups      []string
 
 	analysis    *FileAnalysis
 	currentFile string
@@ -579,6 +600,8 @@ type launcherApp struct {
 	homeStatus  uintptr
 	gameStatus  uintptr
 	lastPlayed  uintptr
+	playBtn     uintptr
+	refreshBtn  uintptr
 
 	homeInstanceCombo, homeVersionCombo, homeAccountCombo uintptr
 	homePresetCombo, joinCodeEdit                         uintptr
@@ -646,6 +669,11 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 	if a == nil || a.building || clientW <= 0 || clientH <= 0 {
 		return
 	}
+	if clientW == a.layoutW && clientH == a.layoutH && !a.layoutDirty {
+		return
+	}
+	a.layoutW, a.layoutH = clientW, clientH
+	a.layoutDirty = false
 	scaleX := float64(clientW) / designW
 	scaleY := float64(clientH) / designH
 	scale := scaleX
@@ -683,6 +711,9 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 		}
 	}
 	for _, c := range a.ctls {
+		if c.section != -1 && c.section != a.section {
+			continue // ukryte sekcje układamy dopiero przy wejściu
+		}
 		x := offX + int32(float64(c.x)*scale+0.5)
 		y := offY + int32(float64(c.y)*scale+0.5)
 		w := int32(float64(c.w)*scale + 0.5)
@@ -725,7 +756,14 @@ func (a *launcherApp) scaledRect(x, y, w, h int32) rect {
 func (a *launcherApp) setStatus(text string) { setText(a.statusLabel, text) }
 
 func (a *launcherApp) switchSection(section int) {
+	changed := a.section != section
 	a.section = section
+	if changed {
+		a.layoutDirty = true
+		if a.layoutW > 0 && a.layoutH > 0 {
+			a.layoutControls(a.layoutW, a.layoutH)
+		}
+	}
 	for _, c := range a.ctls {
 		showWindow(c.hwnd, c.section == -1 || c.section == section)
 	}
@@ -735,14 +773,39 @@ func (a *launcherApp) switchSection(section int) {
 	// ERASE + ALLCHILDREN: samo InvalidateRect rodzica potrafi pod Wine
 	// zamalować dzieci tłem, jeśli nie zostaną ponownie odmalowane.
 	proc(user32, "RedrawWindow").Call(a.hwnd, 0, 0, 0x0185)
-	if section == secMods {
+	if section == secMods && a.modsDirty {
 		a.refreshModsAndPacks()
 	}
-	if section == secGameSettings {
+	if section == secGameSettings && a.gameDirty {
 		a.refreshGameSettings()
 	}
 	if section == secServers {
 		a.refreshServers(false)
+	}
+}
+
+func (a *launcherApp) postToUI(after func(msg string, err error)) {
+	a.mu.Lock()
+	a.pending = append(a.pending, jobDone{after: after})
+	a.mu.Unlock()
+	proc(user32, "PostMessageW").Call(a.hwnd, wmJobDone, 0, 0)
+}
+
+func (a *launcherApp) updateBusyUI() {
+	if a.playBtn != 0 {
+		if a.gameRunning {
+			setText(a.playBtn, "URUCHAMIANIE…")
+			enableWindow(a.playBtn, false)
+		} else if a.loading || a.busy {
+			setText(a.playBtn, "ŁADOWANIE…")
+			enableWindow(a.playBtn, false)
+		} else {
+			setText(a.playBtn, "GRAJ")
+			enableWindow(a.playBtn, true)
+		}
+	}
+	if a.refreshBtn != 0 {
+		enableWindow(a.refreshBtn, !a.loading && !a.busy && !a.gameRunning)
 	}
 }
 
@@ -755,10 +818,11 @@ func (a *launcherApp) runAsync(label string,
 	}
 	a.busy = true
 	a.setStatus(label)
+	a.updateBusyUI()
 	go func() {
 		msg, err := work()
 		a.mu.Lock()
-		a.pending = append(a.pending, jobDone{msg, err, after})
+		a.pending = append(a.pending, jobDone{msg: msg, err: err, after: after, releasesBusy: true})
 		a.mu.Unlock()
 		proc(user32, "PostMessageW").Call(a.hwnd, wmJobDone, 0, 0)
 	}()
@@ -770,7 +834,10 @@ func (a *launcherApp) handleJobs() {
 	a.pending = nil
 	a.mu.Unlock()
 	for _, job := range jobs {
-		a.busy = false
+		if job.releasesBusy {
+			a.busy = false
+			a.updateBusyUI()
+		}
 		if job.after != nil {
 			job.after(job.msg, job.err)
 		} else if job.err != nil {
@@ -808,7 +875,23 @@ func (a *launcherApp) cliAsync(label string, timeout time.Duration,
 
 func (a *launcherApp) selectedInstance() (InstanceCandidate, bool) {
 	for _, inst := range a.instances {
-		if inst.Path == a.settings.SelectedInstancePath {
+		if inst.Path != "" && sameInstancePath(inst.Path, a.settings.SelectedInstancePath) {
+			return inst, true
+		}
+	}
+	wanted := sanitizeCLIInstanceName(a.settings.SelectedInstanceCLI)
+	if wanted == "" {
+		wanted = sanitizeCLIInstanceName(a.settings.SelectedInstanceName)
+	}
+	if wanted != "" {
+		for _, inst := range a.instances {
+			if strings.EqualFold(inst.CLIArgName(), wanted) {
+				return inst, true
+			}
+		}
+	}
+	for _, inst := range a.instances {
+		if inst.CLISelected {
 			return inst, true
 		}
 	}
@@ -854,6 +937,10 @@ func (a *launcherApp) button(section int, text string, x, y, w, h int32, id int)
 	hwnd := createWindowEx(0, "BUTTON", text,
 		wsChild|wsTabStop|bsOwnerDraw, x, y, w, h, a.hwnd, uintptr(id))
 	setFont(hwnd, fontNav)
+	if a.buttonSet == nil {
+		a.buttonSet = map[uintptr]bool{}
+	}
+	a.buttonSet[hwnd] = true
 	return a.register(hwnd, section)
 }
 
@@ -893,7 +980,18 @@ func (a *launcherApp) check(section int, text string, x, y, w int32, id int) uin
 	return a.register(hwnd, section)
 }
 
+var lastFillSignature = map[uintptr]string{}
+
+func fillSignature(items []string, selected int) string {
+	return strings.Join(items, "\x00") + "\x01" + string(rune(selected+1))
+}
+
 func fillCombo(hwnd uintptr, items []string, selected int) {
+	sig := "combo:" + fillSignature(items, selected)
+	if lastFillSignature[hwnd] == sig {
+		return
+	}
+	lastFillSignature[hwnd] = sig
 	sendMessage(hwnd, cbResetContent, 0, 0)
 	for _, item := range items {
 		sendMessage(hwnd, cbAddString, 0,
@@ -912,6 +1010,11 @@ func comboSel(hwnd uintptr) int {
 }
 
 func fillList(hwnd uintptr, items []string) {
+	sig := "list:" + fillSignature(items, 0)
+	if lastFillSignature[hwnd] == sig {
+		return
+	}
+	lastFillSignature[hwnd] = sig
 	sendMessage(hwnd, lbResetContent, 0, 0)
 	for _, item := range items {
 		sendMessage(hwnd, lbAddString, 0,

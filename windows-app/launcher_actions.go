@@ -123,34 +123,42 @@ func copyToClipboard(text string) bool {
 
 // ---------- Start / Graj ----------
 
-// ensureBuiltinZoom instaluje i włącza wbudowany zoom dla instancji.
-// Zwraca true, gdy przed grą trzeba zbudować mod natywny oficjalnym
-// launcherem. Jednorazowa zgoda użytkownika jest wymagana, bo kod
-// natywny działa bez piaskownicy (kompiluje go oficjalny Horizon).
-func (a *launcherApp) ensureBuiltinZoom(inst InstanceCandidate) (bool, error) {
-	if inst.Path == "" {
-		return false, nil
+// confirmZoomTrust asks the one-time consent on the UI thread. The actual
+// zoom installation/build happens in the background (see play).
+func (a *launcherApp) confirmZoomTrust() bool {
+	if a.settings.ZoomTrustGranted {
+		return true
 	}
-	st, err := installBuiltinZoom(inst.Path)
-	if err != nil {
-		return false, err
+	if !confirmBox(a.hwnd, "Wbudowany zoom — jednorazowa zgoda",
+		"Zoom jest już wbudowany w ten launcher (przytrzymaj C i kręć kółkiem myszy, bez limitu 10×/50×).\n\n"+
+			"Żeby działał w grze, oficjalny launcher Horizona musi raz skompilować jego kod natywny na Twoim komputerze. "+
+			"Kod natywny działa bez piaskownicy, z Twoimi uprawnieniami — źródło jest w repozytorium launchera (windows-app/zoommod).\n\n"+
+			"Zgadzasz się na zbudowanie wbudowanego zoomu?") {
+		return false
 	}
-	_ = st
-	if !a.settings.ZoomTrustGranted {
-		if !confirmBox(a.hwnd, "Wbudowany zoom — jednorazowa zgoda",
-			"Zoom jest już wbudowany w ten launcher (przytrzymaj C i kręć kółkiem myszy, bez limitu 10×/50×).\n\n"+
-				"Żeby działał w grze, oficjalny launcher Horizona musi raz skompilować jego kod natywny na Twoim komputerze. "+
-				"Kod natywny działa bez piaskownicy, z Twoimi uprawnieniami — źródło jest w repozytorium launchera (windows-app/zoommod).\n\n"+
-				"Zgadzasz się na zbudowanie wbudowanego zoomu?") {
-			return false, fmt.Errorf("Nie wyrażono zgody na zbudowanie wbudowanego zoomu.")
-		}
-		a.settings.ZoomTrustGranted = true
-		a.saveSettings()
-	}
-	return true, nil
+	a.settings.ZoomTrustGranted = true
+	a.saveSettings()
+	return true
 }
 
+type playRequest struct {
+	cli       string
+	inst      InstanceCandidate
+	instances []InstanceCandidate
+	version   string
+	account   string
+	server    string
+	joinCode  string
+	useZoom   bool
+}
+
+// play runs entirely off the UI thread: authoritative instance check,
+// zoom install, native-build, then the game itself.
 func (a *launcherApp) play(server, joinCode string) {
+	if a.gameRunning {
+		a.setStatus("Gra już się uruchamia…")
+		return
+	}
 	if a.cli == "" {
 		messageBox(a.hwnd,
 			"Najpierw zainstaluj oficjalny launcher Horizona (sekcja „Instalacja i aktualizacje”).",
@@ -158,7 +166,13 @@ func (a *launcherApp) play(server, joinCode string) {
 		a.switchSection(secInstall)
 		return
 	}
-	inst, _ := a.selectedInstance()
+	inst, ok := a.selectedInstance()
+	if !ok {
+		messageBox(a.hwnd,
+			"Brak instancji. Otwórz oficjalny Horizon, utwórz instancję, a potem kliknij „Odśwież status”.",
+			"Brak instancji", mbOK|mbIconWarning)
+		return
+	}
 	version := a.settings.SelectedVersion
 	if idx := comboSel(a.homeVersionCombo); idx > 0 && idx-1 < len(a.versions) {
 		version = a.versions[idx-1]
@@ -169,74 +183,165 @@ func (a *launcherApp) play(server, joinCode string) {
 	if idx := comboSel(a.homeAccountCombo); idx >= 0 && idx < len(a.accounts) {
 		account = a.accounts[idx].Name
 	}
-	args := playArgs(inst.Name, version, account, server, joinCode, "")
-	cli := a.cli
-	buildZoom, zoomErr := a.ensureBuiltinZoom(inst)
-	if zoomErr != nil {
+	useZoom := inst.Path != ""
+	if useZoom && !a.confirmZoomTrust() {
 		if !confirmBox(a.hwnd, "Wbudowany zoom",
-			zoomErr.Error()+"\n\nUruchomić grę mimo to, bez wbudowanego zoomu?") {
+			"Nie wyrażono zgody na zbudowanie wbudowanego zoomu.\n\nUruchomić grę mimo to, bez wbudowanego zoomu?") {
 			return
 		}
-		buildZoom = false
+		useZoom = false
 	}
-	a.settings.LastPlayed = time.Now().Format("2006-01-02 15:04")
-	a.settings.LastInstancePlayed = inst.Name
-	a.saveSettings()
-	setText(a.lastPlayed, "Ostatnie uruchomienie: "+a.settings.LastPlayed)
+	req := playRequest{
+		cli: a.cli, inst: inst,
+		instances: append([]InstanceCandidate(nil), a.instances...),
+		version:   version, account: account,
+		server: server, joinCode: joinCode, useZoom: useZoom,
+	}
 	a.gameRunning = true
-	setText(a.gameStatus, "Status gry: uruchamianie przez oficjalny launcher…")
+	a.updateBusyUI()
+	setText(a.gameStatus, "Status gry: uruchamianie…")
+	a.setStatus("Uruchamianie gry przez oficjalny Horizon…")
 	if a.settings.WhilePlaying == "minimize" {
 		proc(user32, "ShowWindow").Call(a.hwnd, 6) // SW_MINIMIZE
 	}
-	go func() {
-		if buildZoom {
-			build := runHorizonCLI(cli, 20*time.Minute,
-				horizonCLIArgs("native-build", map[string]string{"instance": inst.Name})...)
-			if build.Err != nil {
-				a.mu.Lock()
-				a.pending = append(a.pending, jobDone{
-					msg: build.Output, err: build.Err,
-					after: func(msg string, err error) {
-						a.gameRunning = false
-						setText(a.gameStatus, "Status gry: nie uruchomiono — budowa wbudowanego zoomu się nie powiodła.")
-						a.setStatus("Budowa wbudowanego zoomu nie powiodła się: " + err.Error() + "\n" + msg)
-						messageBox(a.hwnd,
-							"Oficjalny launcher nie zbudował wbudowanego zoomu, więc gry nie uruchomiono.\n\n"+msg,
-							"Wbudowany zoom", mbOK|mbIconError)
-					}})
-				a.mu.Unlock()
-				proc(user32, "PostMessageW").Call(a.hwnd, wmJobDone, 0, 0)
-				return
+	go a.playInBackground(req)
+}
+
+func (a *launcherApp) playFailed(title, message string) {
+	a.postToUI(func(string, error) {
+		a.gameRunning = false
+		a.updateBusyUI()
+		setText(a.gameStatus, "Status gry: nie uruchomiono.")
+		a.setStatus(message)
+		if a.settings.WhilePlaying == "minimize" {
+			proc(user32, "ShowWindow").Call(a.hwnd, 9) // SW_RESTORE
+		}
+		messageBox(a.hwnd, message, title, mbOK|mbIconWarning)
+	})
+}
+
+func (a *launcherApp) playInBackground(req playRequest) {
+	// 1) Authoritative instance list — never send a GUI label to the CLI.
+	inst := req.inst
+	res := runHorizonCLI(req.cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
+	cliInstances := parseCLIInstances(res.Output)
+	if len(cliInstances) == 0 && res.Err != nil {
+		res = runHorizonCLI(req.cli, 30*time.Second, "instance", "list")
+		cliInstances = parseCLIInstances(res.Output)
+	}
+	if len(cliInstances) > 0 {
+		reconciled := reconcileInstances(req.instances, cliInstances)
+		found := false
+		for _, candidate := range reconciled {
+			if sameInstancePath(candidate.Path, inst.Path) ||
+				strings.EqualFold(candidate.CLIArgName(), inst.CLIArgName()) {
+				if candidate.CLIResolved {
+					inst = candidate
+					found = true
+				}
+				break
 			}
 		}
-		cmd := exec.Command(cli, args...)
-		out, err := cmd.CombinedOutput()
-		a.mu.Lock()
-		a.pending = append(a.pending, jobDone{
-			msg: strings.TrimSpace(string(out)), err: err,
-			after: func(msg string, err error) {
-				a.gameRunning = false
-				if err != nil {
-					setText(a.gameStatus, "Status gry: launcher zgłosił błąd (szczegóły w statusie poniżej).")
-					a.setStatus("Nie udało się uruchomić gry: " + err.Error() +
-						"\n" + msg)
-					messageBox(a.hwnd,
-						"Oficjalny launcher nie uruchomił gry.\n\n"+msg+"\n\n"+
-							"Najczęstsze przyczyny: brak zalogowanego konta Microsoft z Minecraft Java, "+
-							"brak przygotowanej wersji (sekcja Instalacja → Przygotuj) albo brak internetu przy pierwszym uruchomieniu.",
-						"Gra nie wystartowała", mbOK|mbIconWarning)
+		if !found {
+			a.playFailed("Gra nie wystartowała",
+				missingInstanceMessage(inst.CLIArgName(), cliInstances))
+			return
+		}
+		// Keep the GUI in sync with the authoritative names.
+		a.postToUI(func(string, error) {
+			a.cliInstances = cliInstances
+			a.instances = reconciled
+			a.settings.SelectedInstancePath = inst.Path
+			a.settings.SelectedInstanceName = inst.DisplayName()
+			a.settings.SelectedInstanceCLI = inst.CLIArgName()
+			a.saveSettings()
+			a.refreshInstanceControls()
+			a.updateHomeStatus()
+		})
+	}
+	// If the CLI list is unavailable, inst.CLIArgName() is already the safe
+	// fallback ("Horizon" for the main instance, folder name otherwise).
+
+	// 2) Built-in zoom: install in background, build via official CLI.
+	buildZoom := false
+	if req.useZoom && inst.Path != "" {
+		if _, err := installBuiltinZoom(inst.Path); err != nil {
+			zoomErr := err
+			a.postToUI(func(string, error) {
+				if confirmBox(a.hwnd, "Wbudowany zoom",
+					zoomErr.Error()+"\n\nUruchomić grę mimo to, bez wbudowanego zoomu?") {
+					req.useZoom = false
+					go a.launchGame(req, inst, false, cliInstances)
 				} else {
-					setText(a.gameStatus,
-						"Status gry: uruchomiona przez oficjalny launcher (proces launchera zakończony).")
-					a.setStatus("Gra uruchomiona. Miłej gry!")
+					a.gameRunning = false
+					a.updateBusyUI()
+					setText(a.gameStatus, "Status gry: nie uruchomiono.")
 				}
-				if a.settings.WhilePlaying == "minimize" {
-					proc(user32, "ShowWindow").Call(a.hwnd, 9) // SW_RESTORE
-				}
-			}})
-		a.mu.Unlock()
-		proc(user32, "PostMessageW").Call(a.hwnd, wmJobDone, 0, 0)
-	}()
+			})
+			return
+		}
+		buildZoom = true
+	}
+	a.launchGame(req, inst, buildZoom, cliInstances)
+}
+
+func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
+	buildZoom bool, cliInstances []CLIInstance) {
+	if buildZoom {
+		build := runHorizonCLI(req.cli, 20*time.Minute,
+			horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
+		if build.Err != nil {
+			if isNoInstanceError(build.Output) {
+				a.playFailed("Gra nie wystartowała",
+					missingInstanceMessage(inst.CLIArgName(), cliInstances))
+				return
+			}
+			a.playFailed("Wbudowany zoom",
+				"Oficjalny launcher nie zbudował wbudowanego zoomu, więc gry nie uruchomiono.\n\n"+
+					strings.TrimSpace(build.Output))
+			return
+		}
+	}
+	args := playArgs(inst.CLIArgName(), req.version, req.account, req.server, req.joinCode, "")
+	cmd := exec.Command(req.cli, args...)
+	out, err := cmd.CombinedOutput()
+	output := strings.TrimSpace(string(out))
+	if err != nil && isNoInstanceError(output) {
+		if len(cliInstances) == 0 {
+			res := runHorizonCLI(req.cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
+			cliInstances = parseCLIInstances(res.Output)
+		}
+		a.playFailed("Gra nie wystartowała",
+			missingInstanceMessage(inst.CLIArgName(), cliInstances))
+		return
+	}
+	a.postToUI(func(string, error) {
+		a.gameRunning = false
+		a.updateBusyUI()
+		if a.settings.WhilePlaying == "minimize" {
+			proc(user32, "ShowWindow").Call(a.hwnd, 9) // SW_RESTORE
+		}
+		if err != nil {
+			setText(a.gameStatus, "Status gry: oficjalny launcher zgłosił błąd.")
+			a.setStatus("Nie udało się uruchomić gry.")
+			detail := output
+			if detail == "" {
+				detail = err.Error()
+			}
+			messageBox(a.hwnd,
+				"Oficjalny launcher nie uruchomił gry.\n\n"+detail+"\n\n"+
+					"Sprawdź: zalogowane konto Microsoft z Minecraft Java oraz przygotowaną wersję gry "+
+					"(Instalacja i aktualizacje → Przygotuj).",
+				"Gra nie wystartowała", mbOK|mbIconWarning)
+			return
+		}
+		a.settings.LastPlayed = time.Now().Format("2006-01-02 15:04")
+		a.settings.LastInstancePlayed = inst.DisplayName()
+		a.saveSettings()
+		setText(a.lastPlayed, "Ostatnie uruchomienie: "+a.settings.LastPlayed)
+		setText(a.gameStatus, "Status gry: uruchomiona przez oficjalny Horizon.")
+		a.setStatus("Gra uruchomiona. Miłej gry! Zoom: przytrzymaj C i kręć kółkiem myszy.")
+	})
 }
 
 func (a *launcherApp) signIn() {
@@ -336,20 +441,32 @@ func (a *launcherApp) installHorizon() {
 }
 
 func (a *launcherApp) checkUpdates(announce bool) {
-	a.cliAsync("Sprawdzam aktualizacje Horizona…", 2*time.Minute,
-		horizonCLIArgs("update-check", nil),
-		func(output string, err error) {
-			if err != nil {
-				a.setStatus("Sprawdzanie aktualizacji: " + err.Error())
+	if a.cli == "" || a.updateCheck {
+		return
+	}
+	a.updateCheck = true
+	cli := a.cli
+	if announce {
+		a.setStatus("Sprawdzam aktualizacje Horizona…")
+	}
+	go func() {
+		res := runHorizonCLI(cli, 2*time.Minute, horizonCLIArgs("update-check", nil)...)
+		a.postToUI(func(string, error) {
+			a.updateCheck = false
+			if res.Err != nil {
+				if announce {
+					a.setStatus("Sprawdzanie aktualizacji: " + res.Err.Error())
+				}
 				return
 			}
-			setText(a.installStatus, crlf("Wynik sprawdzania aktualizacji:\n"+output))
+			setText(a.installStatus, crlf("Wynik sprawdzania aktualizacji:\n"+res.Output))
 			a.setStatus("Sprawdzono aktualizacje Horizona.")
 			if announce {
-				messageBox(a.hwnd, output, "Aktualizacje Horizona",
+				messageBox(a.hwnd, res.Output, "Aktualizacje Horizona",
 					mbOK|mbIconInformation)
 			}
 		})
+	}()
 }
 
 func (a *launcherApp) cliSimple(label string, timeout time.Duration,
@@ -396,6 +513,11 @@ func (a *launcherApp) instanceAction(id int) {
 		if folder := pickFolder(a.hwnd, "Wybierz folder instancji Horizona (ten z options.txt)"); folder != "" {
 			a.settings.SelectedInstancePath = folder
 			a.settings.SelectedInstanceName = filepath.Base(folder)
+			a.settings.SelectedInstanceCLI = sanitizeCLIInstanceName(filepath.Base(folder))
+			if strings.EqualFold(filepath.Base(folder), "horizon") {
+				a.settings.SelectedInstanceName = fakeMainInstanceName
+				a.settings.SelectedInstanceCLI = "Horizon"
+			}
 			a.saveSettings()
 			known := false
 			for _, inst := range a.instances {
@@ -405,31 +527,37 @@ func (a *launcherApp) instanceAction(id int) {
 			}
 			if !known {
 				a.instances = append(a.instances, InstanceCandidate{
-					Path: folder, Name: filepath.Base(folder), Source: "wybrana ręcznie"})
+					Path: folder, Name: a.settings.SelectedInstanceName,
+					CLIName: a.settings.SelectedInstanceCLI,
+					IsMain:  a.settings.SelectedInstanceCLI == "Horizon",
+					Source:  "wybrana ręcznie"})
 			}
 			a.refreshInstanceControls()
 			a.updateHomeStatus()
-			a.setStatus("Wybrano instancję: " + folder)
+			a.requestScan()
+			a.setStatus("Wybrano instancję: " + a.settings.SelectedInstanceName)
 		}
 	case idInstSelect:
 		if !needSelected() {
 			return
 		}
 		a.settings.SelectedInstancePath = selected.Path
-		a.settings.SelectedInstanceName = selected.Name
+		a.settings.SelectedInstanceName = selected.DisplayName()
+		a.settings.SelectedInstanceCLI = selected.CLIArgName()
 		a.saveSettings()
 		if a.cli != "" {
 			a.cliSimple("Ustawiam aktywną instancję w oficjalnym launcherze…",
 				time.Minute, horizonCLIArgs("instance-select",
-					map[string]string{"instance": selected.Name}),
+					map[string]string{"instance": selected.CLIArgName()}),
 				"Aktywna instancja: "+selected.Name, false)
 		} else {
 			a.setStatus("Aktywna instancja: " + selected.Name)
 		}
 		a.refreshInstanceControls()
 		a.updateHomeStatus()
-		a.refreshModsAndPacks()
-		a.refreshGameSettings()
+		a.modsDirty = true
+		a.gameDirty = true
+		a.requestScan()
 	case idInstOpenFolder:
 		if needSelected() {
 			openPath(selected.Path)
@@ -445,7 +573,7 @@ func (a *launcherApp) instanceAction(id int) {
 			if !needSelected() {
 				return
 			}
-			copyFrom = selected.Name
+			copyFrom = selected.CLIArgName()
 		}
 		if a.cli != "" {
 			a.cliSimple("Tworzę instancję przez oficjalny launcher…", 2*time.Minute,
@@ -458,16 +586,20 @@ func (a *launcherApp) instanceAction(id int) {
 			if selected != nil && id == idInstClone {
 				copyPath = selected.Path
 			}
-			path, err := createLocalInstance(home, name, copyPath)
-			if err != nil {
-				messageBox(a.hwnd, err.Error(), "Instancje", mbOK|mbIconError)
-				return
-			}
-			a.settings.SelectedInstancePath = path
-			a.settings.SelectedInstanceName = name
-			a.saveSettings()
-			a.refreshAll(false)
-			a.setStatus("Utworzono instancję lokalnie: " + path)
+			a.runAsync("Tworzę instancję lokalnie…", func() (string, error) {
+				return createLocalInstance(home, name, copyPath)
+			}, func(path string, err error) {
+				if err != nil {
+					messageBox(a.hwnd, err.Error(), "Instancje", mbOK|mbIconError)
+					return
+				}
+				a.settings.SelectedInstancePath = path
+				a.settings.SelectedInstanceName = name
+				a.settings.SelectedInstanceCLI = sanitizeCLIInstanceName(name)
+				a.saveSettings()
+				a.refreshAll(false)
+				a.setStatus("Utworzono instancję lokalnie: " + path)
+			})
 		}
 	case idInstRename:
 		if !needSelected() {
@@ -481,7 +613,7 @@ func (a *launcherApp) instanceAction(id int) {
 		if a.cli != "" {
 			a.cliSimple("Zmieniam nazwę instancji…", time.Minute,
 				horizonCLIArgs("instance-rename", map[string]string{
-					"instance": selected.Name, "name": name}),
+					"instance": selected.CLIArgName(), "name": name}),
 				"Zmieniono nazwę na „"+name+"”.", true)
 		} else {
 			messageBox(a.hwnd,
@@ -500,17 +632,21 @@ func (a *launcherApp) instanceAction(id int) {
 		if a.cli != "" {
 			a.cliSimple("Usuwam instancję przez oficjalny launcher…", 2*time.Minute,
 				horizonCLIArgs("instance-delete",
-					map[string]string{"instance": selected.Name}),
+					map[string]string{"instance": selected.CLIArgName()}),
 				"Usunięto instancję „"+selected.Name+"” (kosz).", true)
 		} else {
 			backupRoot := filepath.Join(launcherDataDir(a.env, a.home), "usuniete-instancje")
-			backup, err := deleteLocalInstance(selected.Path, backupRoot)
-			if err != nil {
-				messageBox(a.hwnd, err.Error(), "Instancje", mbOK|mbIconError)
-				return
-			}
-			a.refreshAll(false)
-			a.setStatus("Instancję przeniesiono do kopii zapasowej: " + backup)
+			path := selected.Path
+			a.runAsync("Przenoszę instancję do kopii zapasowej…", func() (string, error) {
+				return deleteLocalInstance(path, backupRoot)
+			}, func(backup string, err error) {
+				if err != nil {
+					messageBox(a.hwnd, err.Error(), "Instancje", mbOK|mbIconError)
+					return
+				}
+				a.refreshAll(false)
+				a.setStatus("Instancję przeniesiono do kopii zapasowej: " + backup)
+			})
 		}
 	case idInstExport:
 		if !needSelected() {
@@ -522,15 +658,20 @@ func (a *launcherApp) instanceAction(id int) {
 		if a.cli != "" {
 			a.cliSimple("Eksportuję instancję przez oficjalny launcher…", 5*time.Minute,
 				horizonCLIArgs("instance-export", map[string]string{
-					"instance": selected.Name, "format": "zip", "out": out}),
+					"instance": selected.CLIArgName(), "format": "zip", "out": out}),
 				"Wyeksportowano do "+out, false)
 		} else {
-			if err := exportInstanceZip(selected.Path, out); err != nil {
-				messageBox(a.hwnd, err.Error(), "Eksport", mbOK|mbIconError)
-				return
-			}
-			a.setStatus("Wyeksportowano instancję do " + out)
-			openPath(outDir)
+			path := selected.Path
+			a.runAsync("Eksportuję instancję…", func() (string, error) {
+				return out, exportInstanceZip(path, out)
+			}, func(msg string, err error) {
+				if err != nil {
+					messageBox(a.hwnd, err.Error(), "Eksport", mbOK|mbIconError)
+					return
+				}
+				a.setStatus("Wyeksportowano instancję do " + msg)
+				openPath(outDir)
+			})
 		}
 	case idInstImport:
 		path := pickFile(a.hwnd, "Importuj instancję / modpack",
@@ -544,13 +685,16 @@ func (a *launcherApp) instanceAction(id int) {
 				"Zaimportowano: "+filepath.Base(path), true)
 		} else if strings.HasSuffix(strings.ToLower(path), ".zip") {
 			home := horizonHomeDir(a.env, a.home)
-			target, err := importInstanceZip(path, home, "")
-			if err != nil {
-				messageBox(a.hwnd, err.Error(), "Import", mbOK|mbIconError)
-				return
-			}
-			a.refreshAll(false)
-			a.setStatus("Zaimportowano instancję lokalnie: " + target)
+			a.runAsync("Importuję instancję lokalnie…", func() (string, error) {
+				return importInstanceZip(path, home, "")
+			}, func(target string, err error) {
+				if err != nil {
+					messageBox(a.hwnd, err.Error(), "Import", mbOK|mbIconError)
+					return
+				}
+				a.refreshAll(false)
+				a.setStatus("Zaimportowano instancję lokalnie: " + target)
+			})
 		} else {
 			messageBox(a.hwnd,
 				"Import .mrpack wymaga oficjalnego launchera Horizona (sekcja Instalacja).",
@@ -627,7 +771,7 @@ func (a *launcherApp) versionAction(id int) {
 		a.saveSettings()
 		a.cliSimple("Przypinam build do instancji…", time.Minute,
 			horizonCLIArgs("instance-version", map[string]string{
-				"instance": inst.Name, "version": version}),
+				"instance": inst.CLIArgName(), "version": version}),
 			"Instancja „"+inst.Name+"” gra na buildzie: "+version, false)
 		a.refreshAccountVersionControls()
 		a.updateHomeStatus()
@@ -648,21 +792,13 @@ func (a *launcherApp) analyzePath(path string) {
 	a.currentFile = path
 	a.packKind = ""
 	setText(a.modFileEdit, path)
-	if strings.HasSuffix(strings.ToLower(path), ".zip") {
-		if kind := detectPackKind(path); kind != "" {
-			a.packKind = kind
-			a.analysis = nil
-			kindPL := map[string]string{"resource": "resource pack",
-				"shader": "shader pack", "datapack": "data pack"}[kind]
-			setText(a.modVerdict, "WYKRYTO PACZKĘ — "+kindPL+": "+filepath.Base(path))
-			setText(a.modReport, crlf("Plik rozpoznano jako "+kindPL+".\n"+
-				"Kliknij „Zainstaluj”, aby dodać go do aktywnej instancji"+
-				(map[string]string{"datapack": " (wybrany świat poniżej)."}[kind])+"."))
-			a.setStatus("Wykryto paczkę: " + kindPL + ".")
-			return
-		}
-	}
+	a.setStatus("Analizuję plik…")
 	a.runAsync("Analizuję plik (offline)…", func() (string, error) {
+		if strings.HasSuffix(strings.ToLower(path), ".zip") {
+			if kind := detectPackKind(path); kind != "" {
+				return "pack:" + kind, nil
+			}
+		}
 		analysis, err := analyzeFile(path)
 		if err != nil {
 			return "", err
@@ -674,6 +810,22 @@ func (a *launcherApp) analyzePath(path string) {
 			setText(a.modVerdict, "BŁĄD ANALIZY")
 			setText(a.modReport, crlf(err.Error()))
 			a.analysis = nil
+			return
+		}
+		if strings.HasPrefix(msg, "pack:") {
+			kind := strings.TrimPrefix(msg, "pack:")
+			a.packKind = kind
+			a.analysis = nil
+			kindPL := map[string]string{"resource": "resource pack",
+				"shader": "shader pack", "datapack": "data pack"}[kind]
+			setText(a.modVerdict, "WYKRYTO PACZKĘ — "+kindPL+": "+filepath.Base(path))
+			suffix := "."
+			if kind == "datapack" {
+				suffix = " (wybrany świat poniżej)."
+			}
+			setText(a.modReport, crlf("Plik rozpoznano jako "+kindPL+".\n"+
+				"Kliknij „Zainstaluj”, aby dodać go do aktywnej instancji"+suffix))
+			a.setStatus("Wykryto paczkę: " + kindPL + ".")
 			return
 		}
 		setText(a.modVerdict, a.analysis.VerdictLabel+" — "+a.analysis.Title)
@@ -805,7 +957,7 @@ func (a *launcherApp) modsAction(id int) {
 		text := strings.TrimSpace(getText(a.modSearchEdit))
 		a.cliAsync("Szukam w rejestrze Horizona / Modrinth…", 2*time.Minute,
 			horizonCLIArgs("mods-search", map[string]string{
-				"text": text, "instance": inst.Name}),
+				"text": text, "instance": inst.CLIArgName()}),
 			func(output string, err error) {
 				if err != nil {
 					a.setStatus("Wyszukiwanie: " + err.Error())
@@ -827,11 +979,11 @@ func (a *launcherApp) modsAction(id int) {
 		}
 		a.cliSimple("Instaluję projekt "+project+"…", 10*time.Minute,
 			horizonCLIArgs("mods-install", map[string]string{
-				"project": project, "instance": inst.Name}),
+				"project": project, "instance": inst.CLIArgName()}),
 			"Zainstalowano projekt "+project+".", true)
 	case idModsUpdateCheck:
 		a.cliAsync("Sprawdzam aktualizacje modów…", 2*time.Minute,
-			horizonCLIArgs("mods-update-check", map[string]string{"instance": inst.Name}),
+			horizonCLIArgs("mods-update-check", map[string]string{"instance": inst.CLIArgName()}),
 			func(output string, err error) {
 				if err != nil {
 					a.setStatus("Aktualizacje modów: " + err.Error())
@@ -846,7 +998,7 @@ func (a *launcherApp) modsAction(id int) {
 			return
 		}
 		a.cliSimple("Aktualizuję mody…", 10*time.Minute,
-			horizonCLIArgs("mods-update", map[string]string{"instance": inst.Name}),
+			horizonCLIArgs("mods-update", map[string]string{"instance": inst.CLIArgName()}),
 			"Mody zaktualizowane.", true)
 	case idPackAdd:
 		path := pickFile(a.hwnd, "Wybierz paczkę (resource/shader/data)",
@@ -870,7 +1022,7 @@ func (a *launcherApp) modsAction(id int) {
 				idPackRemove: "packs-remove"}[id]
 			a.cliSimple("Zmieniam paczkę przez oficjalny launcher…", time.Minute,
 				horizonCLIArgs(command, map[string]string{
-					"pack": pack.Name, "kind": pack.Kind, "instance": inst.Name}),
+					"pack": pack.Name, "kind": pack.Kind, "instance": inst.CLIArgName()}),
 				"Gotowe: "+pack.Name, false)
 			a.refreshModsAndPacks()
 		} else if id == idPackRemove {
@@ -991,30 +1143,34 @@ func (a *launcherApp) gameSettingsAction(id int) {
 			messageBox(a.hwnd, "Brak aktywnej instancji.", "Wbudowany zoom", mbOK|mbIconInformation)
 			return
 		}
-		build, err := a.ensureBuiltinZoom(inst)
-		if err != nil {
-			messageBox(a.hwnd, err.Error(), "Wbudowany zoom", mbOK|mbIconWarning)
-			a.refreshGameSettings()
+		if !a.confirmZoomTrust() {
+			a.setStatus("Nie wyrażono zgody na zbudowanie wbudowanego zoomu.")
 			return
 		}
-		a.refreshGameSettings()
-		if build && a.cli != "" {
-			a.cliAsync("Buduję wbudowany zoom oficjalnym launcherem (pierwszy raz może potrwać)…",
-				20*time.Minute,
-				horizonCLIArgs("native-build", map[string]string{"instance": inst.Name}),
-				func(output string, err error) {
-					if err != nil {
-						a.setStatus("Budowa wbudowanego zoomu nie powiodła się: " + err.Error() + "\n" + output)
-						messageBox(a.hwnd, "Oficjalny launcher nie zbudował wbudowanego zoomu.\n\n"+output,
-							"Wbudowany zoom", mbOK|mbIconError)
-						return
-					}
-					a.setStatus("Wbudowany zoom gotowy. W grze przytrzymaj C i kręć kółkiem myszy — bez limitu.")
-					a.refreshGameSettings()
-				})
-		} else {
-			a.setStatus(builtinZoomStatus(inst.Path).Describe())
-		}
+		cli := a.cli
+		a.runAsync("Instaluję wbudowany zoom…", func() (string, error) {
+			if _, err := installBuiltinZoom(inst.Path); err != nil {
+				return "", err
+			}
+			if cli == "" {
+				return "Zoom zainstalowany. Zbuduje go oficjalny Horizon przy pierwszym uruchomieniu gry.", nil
+			}
+			build := runHorizonCLI(cli, 20*time.Minute,
+				horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
+			if build.Err != nil {
+				return build.Output, build.Err
+			}
+			return "Wbudowany zoom gotowy. W grze przytrzymaj C i kręć kółkiem myszy — bez limitu.", nil
+		}, func(msg string, err error) {
+			a.refreshGameSettings()
+			if err != nil {
+				a.setStatus("Budowa wbudowanego zoomu nie powiodła się.")
+				messageBox(a.hwnd, "Oficjalny launcher nie zbudował wbudowanego zoomu.\n\n"+msg,
+					"Wbudowany zoom", mbOK|mbIconError)
+				return
+			}
+			a.setStatus(msg)
+		})
 	case idGameRefresh:
 		a.refreshGameSettings()
 		a.setStatus("Odświeżono ustawienia gry.")
@@ -1029,7 +1185,7 @@ func (a *launcherApp) refreshServers(announce bool) {
 		cli := a.cli
 		a.runAsync("Pobieram listy serwerów…", func() (string, error) {
 			mp := runHorizonCLI(cli, time.Minute, horizonCLIArgs("multiplayer-list",
-				map[string]string{"instance": inst.Name})...)
+				map[string]string{"instance": inst.CLIArgName()})...)
 			hosted := runHorizonCLI(cli, time.Minute, horizonCLIArgs("servers-list", nil)...)
 			return mp.Output + "\x00" + hosted.Output, nil
 		}, func(msg string, err error) {
@@ -1090,7 +1246,7 @@ func (a *launcherApp) serversAction(id int) {
 		if a.cli != "" {
 			a.cliSimple("Dodaję serwer do listy multiplayer…", time.Minute,
 				horizonCLIArgs("multiplayer-add", map[string]string{
-					"address": address, "name": name, "instance": inst.Name}),
+					"address": address, "name": name, "instance": inst.CLIArgName()}),
 				"Dodano serwer "+address+".", false)
 			a.refreshServers(false)
 		} else {
@@ -1114,7 +1270,7 @@ func (a *launcherApp) serversAction(id int) {
 		if a.cli != "" {
 			a.cliSimple("Usuwam serwer…", time.Minute,
 				horizonCLIArgs("multiplayer-remove", map[string]string{
-					"server": server.Address, "instance": inst.Name}),
+					"server": server.Address, "instance": inst.CLIArgName()}),
 				"Usunięto serwer.", false)
 			a.refreshServers(false)
 		} else {
@@ -1196,7 +1352,7 @@ func (a *launcherApp) logsAction(id int) {
 		if a.cli != "" {
 			a.cliAsync("Pobieram log gry…", time.Minute,
 				horizonCLIArgs("logs", map[string]string{
-					"lines": "300", "instance": inst.Name}),
+					"lines": "300", "instance": inst.CLIArgName()}),
 				func(output string, err error) {
 					if err != nil {
 						a.showLocalLog(filepath.Join(inst.Path, "logs", "latest.log"))

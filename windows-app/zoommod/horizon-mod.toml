@@ -1,6 +1,6 @@
 id = "horizon_plus_zoom"
 name = "Horizon Plus Zoom (wbudowany)"
-version = "1.2.0"
+version = "1.2.1"
 description = "Wbudowany zoom Horizon Launcher Plus: przytrzymaj C i kręć kółkiem myszy. Bez limitu 10x/50x — scroll mnoży powiększenie bez limitu produktowego (bezpiecznik numeryczny 1000000x)."
 authors = ["Horizon Launcher Plus"]
 license = "MIT"

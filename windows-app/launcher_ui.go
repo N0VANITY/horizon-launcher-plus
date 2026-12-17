@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -81,6 +82,12 @@ func buildLauncherWindow(hwnd uintptr) {
 	buildLauncherSettingsSection(a)
 
 	proc(shell32, "DragAcceptFiles").Call(hwnd, 1)
+	a.modsDirty = true
+	a.gameDirty = true
+	a.refreshGate.ttl = 30 * time.Second
+	a.remoteGate.ttl = 30 * time.Second
+	setText(a.homeStatus, crlf(formatHomeStatus(homeStatusData{Loading: true})))
+	a.setStatus("Ładowanie statusu Horizona…")
 	a.refreshAll(true)
 	a.switchSection(secStart)
 	if a.settings.CheckUpdatesOnStart && a.cli != "" {
@@ -90,8 +97,8 @@ func buildLauncherWindow(hwnd uintptr) {
 
 func buildStartSection(a *launcherApp) {
 	s := secStart
-	a.title(s, "Start — graj w Horizona")
-	a.label(s, "Wybierz instancję, build i konto, a potem kliknij GRAJ. Logowanie obsługuje oficjalny Horizon.",
+	a.title(s, "Start")
+	a.label(s, "Wybierz instancję i kliknij GRAJ. Konto i silnik gry obsługuje oficjalny Horizon.",
 		contentX, 66, contentW, 22, false)
 	a.homeStatus = a.edit(s, contentX, 100, contentW, 124, true, true)
 
@@ -103,10 +110,11 @@ func buildStartSection(a *launcherApp) {
 	a.homeAccountCombo = a.combo(s, contentX+700, 284, 240, idHomeAccountCombo)
 
 	play := a.button(s, "GRAJ", contentX, 326, 320, 72, idPlay)
+	a.playBtn = play
 	setFont(play, fontBig)
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleBig
-	a.button(s, "Zaloguj się (Microsoft)", contentX+340, 326, 280, 44, idSignIn)
-	a.button(s, "Odśwież status", contentX+640, 326, 300, 44, idRefreshStatus)
+	a.button(s, "Zaloguj konto Microsoft", contentX+340, 326, 280, 44, idSignIn)
+	a.refreshBtn = a.button(s, "Odśwież status", contentX+640, 326, 300, 44, idRefreshStatus)
 	a.button(s, "Wybierz konto", contentX+340, 378, 140, 32, idAccountSelect)
 	a.button(s, "Odśwież konto", contentX+490, 378, 140, 32, idAccountRefresh)
 	a.button(s, "Wyloguj konto", contentX+640, 378, 140, 32, idAccountSignOut)
@@ -116,11 +124,10 @@ func buildStartSection(a *launcherApp) {
 		contentX, 440, 620, 24, true)
 	a.lastPlayed = a.label(s, "", contentX+640, 440, 300, 24, false)
 
-	a.label(s, "Szybki preset widoku (render + LOD + zoom):", contentX, 474, 460, 22, true)
+	a.label(s, "Preset widoku:", contentX, 474, 460, 22, true)
 	a.homePresetCombo = a.combo(s, contentX, 498, 460, idHomePresetCombo)
 	a.button(s, "Zastosuj preset", contentX+480, 496, 200, 36, idHomeApplyPreset)
 
-	a.label(s, "Wbudowany zoom: w grze przytrzymaj C i kręć kółkiem myszy (bez limitu).", contentX, 532, 700, 20, false)
 	a.label(s, "Dołącz do znajomych kodem zaproszenia:", contentX, 548, 460, 22, true)
 	a.joinCodeEdit = a.edit(s, contentX, 572, 460, 34, false, false)
 	a.button(s, "Dołącz kodem", contentX+480, 570, 200, 38, idJoinCode)
@@ -355,50 +362,241 @@ func buildLauncherSettingsSection(a *launcherApp) {
 		launcherName, launcherVersion)))
 }
 
-// ---------- odświeżanie stanu ----------
+// ---------- odświeżanie stanu (asynchroniczne, z cache) ----------
 
-func (a *launcherApp) refreshAll(fetchRemote bool) {
-	home, _ := os.UserHomeDir()
-	a.home = home
-	if a.settings.HorizonCLIPath != "" {
-		if _, err := os.Stat(a.settings.HorizonCLIPath); err == nil {
-			a.cli = a.settings.HorizonCLIPath
+type refreshSnapshot struct {
+	home         string
+	cli          string
+	instances    []InstanceCandidate
+	cliInstances []CLIInstance
+	accounts     []AccountInfo
+	versions     []string
+	accountKnown bool
+	remoteKnown  bool
+	scan         instanceScan
+}
+
+func pickInstance(instances []InstanceCandidate, settings LauncherSettings) (InstanceCandidate, bool) {
+	for _, inst := range instances {
+		if inst.Path != "" && sameInstancePath(inst.Path, settings.SelectedInstancePath) {
+			return inst, true
 		}
 	}
-	if a.cli == "" {
-		a.cli = findHorizonCLI(a.env, nil)
+	wanted := sanitizeCLIInstanceName(settings.SelectedInstanceCLI)
+	if wanted == "" {
+		wanted = sanitizeCLIInstanceName(settings.SelectedInstanceName)
 	}
-	a.instances = discoverInstances(a.env, home)
-	if len(a.instances) > 0 {
-		found := false
-		for _, inst := range a.instances {
-			if inst.Path == a.settings.SelectedInstancePath {
-				found = true
+	if wanted != "" {
+		for _, inst := range instances {
+			if strings.EqualFold(inst.CLIArgName(), wanted) {
+				return inst, true
 			}
 		}
-		if !found {
-			a.settings.SelectedInstancePath = a.instances[0].Path
-			a.settings.SelectedInstanceName = a.instances[0].Name
+	}
+	for _, inst := range instances {
+		if inst.CLISelected {
+			return inst, true
 		}
 	}
+	if len(instances) > 0 {
+		return instances[0], true
+	}
+	return InstanceCandidate{}, false
+}
+
+// refreshAll never blocks the UI thread: folder discovery, the three CLI
+// status calls (instance/account/versions, in parallel) and the selected
+// instance scan all run in a goroutine. Repeated requests coalesce.
+func (a *launcherApp) refreshAll(fetchRemote bool) {
+	if a.refreshGate.ttl == 0 {
+		a.refreshGate.ttl = 30 * time.Second
+		a.remoteGate.ttl = 30 * time.Second
+	}
+	// Explicit refreshes always run (they follow user actions), but never
+	// overlap: a request during an in-flight refresh becomes one follow-up.
+	if !a.refreshGate.begin(time.Now(), fetchRemote, true) {
+		a.setStatus("Ładowanie statusu Horizona…")
+		return
+	}
+	a.loading = true
+	a.updateBusyUI()
+	a.setStatus("Ładowanie statusu Horizona…")
+	a.updateHomeStatus()
+
+	settings := a.settings
+	env := a.env
+	knownCLI := a.cli
+	accountKnown := a.accountKnown
+	go func() {
+		snap := refreshSnapshot{accountKnown: accountKnown}
+		home, _ := os.UserHomeDir()
+		snap.home = home
+		cli := knownCLI
+		if settings.HorizonCLIPath != "" {
+			if _, err := os.Stat(settings.HorizonCLIPath); err == nil {
+				cli = settings.HorizonCLIPath
+			}
+		}
+		if cli == "" {
+			cli = findHorizonCLI(env, nil)
+		}
+		snap.cli = cli
+		local := discoverInstances(env, home)
+
+		if cli != "" {
+			var wg sync.WaitGroup
+			var cliInstances []CLIInstance
+			var accounts []AccountInfo
+			var versions []string
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res := runHorizonCLI(cli, 30*time.Second,
+					horizonCLIArgs("instance-list", nil)...)
+				cliInstances = parseCLIInstances(res.Output)
+				if len(cliInstances) == 0 && res.Err != nil {
+					// Older builds may not support --json for this command.
+					res = runHorizonCLI(cli, 30*time.Second, "instance", "list")
+					cliInstances = parseCLIInstances(res.Output)
+				}
+			}()
+			if fetchRemote || !accountKnown {
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					res := runHorizonCLI(cli, 45*time.Second,
+						horizonCLIArgs("account-list", nil)...)
+					accounts = parseAccounts(res.Output)
+				}()
+				go func() {
+					defer wg.Done()
+					res := runHorizonCLI(cli, 45*time.Second,
+						horizonCLIArgs("versions-installed", nil)...)
+					versions = parseVersions(res.Output)
+				}()
+				snap.remoteKnown = true
+				snap.accountKnown = true
+			}
+			wg.Wait()
+			snap.cliInstances = cliInstances
+			snap.accounts = accounts
+			snap.versions = versions
+			local = reconcileInstances(local, cliInstances)
+		}
+		snap.instances = local
+		if inst, ok := pickInstance(local, settings); ok {
+			snap.scan = scanInstance(inst)
+		}
+		a.postToUI(func(string, error) { a.applyRefresh(snap, fetchRemote) })
+	}()
+}
+
+func (a *launcherApp) applyRefresh(snap refreshSnapshot, fetchRemote bool) {
+	a.home = snap.home
+	a.cli = snap.cli
+	a.instances = snap.instances
+	if len(snap.cliInstances) > 0 {
+		a.cliInstances = snap.cliInstances
+	}
+	if snap.remoteKnown {
+		a.accounts = snap.accounts
+		a.versions = snap.versions
+		a.accountKnown = true
+	}
+	if a.scanCache == nil {
+		a.scanCache = map[string]instanceScan{}
+	}
+	if snap.scan.Known {
+		a.scanCache[normalizeInstancePath(snap.scan.Path)] = snap.scan
+		a.homeScan = snap.scan
+	}
+	if inst, ok := a.selectedInstance(); ok {
+		a.settings.SelectedInstancePath = inst.Path
+		a.settings.SelectedInstanceName = inst.DisplayName()
+		a.settings.SelectedInstanceCLI = inst.CLIArgName()
+		a.saveSettings()
+	}
+	a.modsDirty = true
+	a.gameDirty = true
 	a.refreshInstanceControls()
 	a.refreshPresetControls()
 	a.refreshSettingsControls()
-	a.updateHomeStatus()
-	a.refreshModsAndPacks()
-	a.refreshGameSettings()
 	a.refreshAccountVersionControls()
-	if a.cli != "" && fetchRemote {
-		a.fetchAccountsAndVersions()
+	if a.section == secMods {
+		a.renderModsAndPacks()
 	}
+	if a.section == secGameSettings {
+		a.renderGameSettings()
+	}
+	a.updateHomeStatus()
+	a.loading = false
+	a.updateBusyUI()
+	a.setStatus("Gotowe.")
+	if again, full := a.refreshGate.finish(time.Now()); again {
+		a.refreshAll(full)
+	}
+	_ = fetchRemote
+}
+
+func (a *launcherApp) cachedScan() (instanceScan, bool) {
+	inst, ok := a.selectedInstance()
+	if !ok {
+		return instanceScan{}, false
+	}
+	if a.scanCache != nil {
+		if scan, found := a.scanCache[normalizeInstancePath(inst.Path)]; found && scan.Known {
+			return scan, true
+		}
+	}
+	if a.homeScan.Known && sameInstancePath(a.homeScan.Path, inst.Path) {
+		return a.homeScan, true
+	}
+	return instanceScan{}, false
+}
+
+// requestScan scans the selected instance in the background (coalesced).
+func (a *launcherApp) requestScan() {
+	inst, ok := a.selectedInstance()
+	if !ok {
+		return
+	}
+	if !a.scanGate.begin(time.Now(), false, true) {
+		return
+	}
+	go func() {
+		scan := scanInstance(inst)
+		a.postToUI(func(string, error) {
+			if a.scanCache == nil {
+				a.scanCache = map[string]instanceScan{}
+			}
+			a.scanCache[normalizeInstancePath(scan.Path)] = scan
+			if current, ok := a.selectedInstance(); ok &&
+				sameInstancePath(current.Path, scan.Path) {
+				a.homeScan = scan
+				a.refreshInstanceControls()
+				if a.section == secMods {
+					a.renderModsAndPacks()
+				}
+				if a.section == secGameSettings {
+					a.renderGameSettings()
+				}
+				a.updateHomeStatus()
+			}
+			if again, _ := a.scanGate.finish(time.Now()); again {
+				a.requestScan()
+			}
+		})
+	}()
 }
 
 func (a *launcherApp) refreshInstanceControls() {
 	var labels []string
 	selected := 0
+	current, hasCurrent := a.selectedInstance()
 	for i, inst := range a.instances {
 		labels = append(labels, inst.Label())
-		if inst.Path == a.settings.SelectedInstancePath {
+		if hasCurrent && sameInstancePath(inst.Path, current.Path) &&
+			inst.CLIArgName() == current.CLIArgName() {
 			selected = i
 		}
 	}
@@ -410,12 +608,14 @@ func (a *launcherApp) refreshInstanceControls() {
 	if len(a.instances) > 0 {
 		sendMessage(a.instList, lbSetCurSel, uintptr(selected), 0)
 		inst := a.instances[selected]
-		_, message := validateInstance(inst.Path)
+		detail := "Ładowanie szczegółów instancji…"
+		if scan, ok := a.cachedScan(); ok {
+			detail = fmt.Sprintf("%s\n\nMody: %d zainstalowanych\nŚwiaty: %s",
+				scan.ValidateMsg, len(scan.Mods), strings.Join(scan.Worlds, ", "))
+		}
 		setText(a.instInfo, crlf(fmt.Sprintf(
-			"Nazwa: %s\nFolder: %s\nŹródło wykrycia: %s\n%s\n\nMody: %d zainstalowanych\nŚwiaty: %s",
-			inst.Name, inst.Path, inst.Source, message,
-			len(listInstalled(inst.Path)),
-			strings.Join(listWorlds(inst.Path), ", "))))
+			"Nazwa: %s\nNazwa w oficjalnym CLI: %s\nFolder: %s\nŹródło wykrycia: %s\n\n%s",
+			inst.DisplayName(), inst.CLIArgName(), inst.Path, inst.Source, detail)))
 	} else {
 		setText(a.instInfo, crlf("Nie znaleziono instancji Horizona.\n\n"+
 			"Zainstaluj oficjalny launcher w sekcji „Instalacja i aktualizacje”, "+
@@ -457,70 +657,124 @@ func (a *launcherApp) refreshSettingsControls() {
 	}
 }
 
+// updateHomeStatus renders only from cache — no disk or CLI access, so it
+// can be called freely on the UI thread. Paths live in Install/Instances.
 func (a *launcherApp) updateHomeStatus() {
-	var b strings.Builder
-	if a.cli == "" {
-		b.WriteString("[!] Oficjalny launcher Horizona: NIE ZNALEZIONO\n")
-		b.WriteString("  Przejdź do sekcji „Instalacja i aktualizacje” i zainstaluj go z oficjalnego źródła.\n")
-	} else {
-		b.WriteString("[OK] Oficjalny launcher Horizona: " + a.cli + "\n")
+	data := homeStatusData{
+		CLIFound:     a.cli != "",
+		Loading:      a.loading,
+		Version:      a.settings.SelectedVersion,
+		AccountKnown: a.accountKnown,
 	}
 	if inst, ok := a.selectedInstance(); ok {
-		fmt.Fprintf(&b, "[OK] Instancja: %s\n  %s\n", inst.Name, inst.Path)
-		if a.zoomStatus != 0 {
-			setText(a.zoomStatus, builtinZoomStatus(inst.Path).Describe())
+		data.InstanceName = inst.DisplayName()
+	}
+	for _, acc := range a.accounts {
+		if acc.Selected || acc.Name == a.settings.SelectedAccount {
+			data.AccountName = acc.Name
+			break
 		}
-		b.WriteString("  Zoom: wbudowany, przytrzymaj C i kręć kółkiem (bez limitu)\n")
-		render, lod, _ := readGameSettings(inst.Path)
-		fmt.Fprintf(&b, "  Widok: render %d chunków, LOD %d chunków, modów: %d\n",
-			render, lod, len(listInstalled(inst.Path)))
-	} else {
-		b.WriteString("[!] Instancja: brak (zainstaluj Horizon i uruchom grę raz)\n")
 	}
-	if a.settings.SelectedVersion != "" {
-		b.WriteString("• Build: " + a.settings.SelectedVersion + "\n")
-	} else {
-		b.WriteString("• Build: najnowszy (auto-aktualizacje Horizona)\n")
+	if data.AccountName == "" && len(a.accounts) > 0 {
+		data.AccountName = a.accounts[0].Name
 	}
-	if len(a.accounts) > 0 {
-		var names []string
-		for _, acc := range a.accounts {
-			name := acc.Name
-			if acc.Selected {
-				name += " (gra)"
-			}
-			names = append(names, name)
+	if scan, ok := a.cachedScan(); ok {
+		data.ScanKnown = true
+		data.Render, data.LOD, data.Mods = scan.Render, scan.LOD, len(scan.Mods)
+		if a.zoomStatus != 0 && scan.ZoomText != "" {
+			setText(a.zoomStatus, scan.ZoomText)
 		}
-		b.WriteString("[OK] Konta Microsoft: " + strings.Join(names, ", ") + "\n")
-	} else if a.cli != "" {
-		b.WriteString("• Konto Microsoft: status pobierany z oficjalnego launchera…\n")
-	} else {
-		b.WriteString("• Konto Microsoft: zalogujesz się po instalacji Horizona\n")
 	}
-	b.WriteString("\nGRAJ uruchamia grę przez oficjalny launcher (logowanie i owner-check po jego stronie).")
-	setText(a.homeStatus, crlf(b.String()))
-	setText(a.installStatus, crlf(b.String()))
+	setText(a.homeStatus, crlf(formatHomeStatus(data)))
+
+	var diag strings.Builder
+	if a.cli == "" {
+		diag.WriteString("Oficjalny launcher Horizona: nie znaleziono.\n" +
+			"Zainstaluj go przyciskiem poniżej albo wskaż plik w Ustawieniach launchera.\n")
+	} else {
+		diag.WriteString("Oficjalny launcher Horizona:\n" + a.cli + "\n")
+	}
+	if inst, ok := a.selectedInstance(); ok {
+		fmt.Fprintf(&diag, "\nInstancja: %s (CLI: %s)\nFolder: %s\n",
+			inst.DisplayName(), inst.CLIArgName(), inst.Path)
+	}
+	if len(a.cliInstances) > 0 {
+		diag.WriteString("\nInstancje według oficjalnego launchera: " +
+			strings.Join(cliInstanceNames(a.cliInstances), ", ") + "\n")
+	}
+	diag.WriteString("\nLogowanie Microsoft, silnik gry i aktualizacje obsługuje oficjalny Horizon.")
+	setText(a.installStatus, crlf(diag.String()))
 }
 
+// fetchAccountsAndVersions refreshes account/versions/instances in
+// parallel in the background, coalesced and cached for 30 s.
 func (a *launcherApp) fetchAccountsAndVersions() {
+	a.fetchRemote(true)
+}
+
+func (a *launcherApp) fetchRemote(force bool) {
+	if a.cli == "" {
+		return
+	}
+	if a.remoteGate.ttl == 0 {
+		a.remoteGate.ttl = 30 * time.Second
+	}
+	if !a.remoteGate.begin(time.Now(), true, force) {
+		return
+	}
 	cli := a.cli
-	a.runAsync("Pobieram status konta i buildów z oficjalnego launchera…",
-		func() (string, error) {
-			acc := runHorizonCLI(cli, 60*time.Second,
-				horizonCLIArgs("account-list", nil)...)
-			ver := runHorizonCLI(cli, 60*time.Second,
-				horizonCLIArgs("versions-installed", nil)...)
-			return acc.Output + "\x00" + ver.Output, nil
-		}, func(msg string, err error) {
-			parts := strings.SplitN(msg, "\x00", 2)
-			if len(parts) == 2 {
-				a.accounts = parseAccounts(parts[0])
-				a.versions = parseVersions(parts[1])
+	settings := a.settings
+	local := append([]InstanceCandidate(nil), a.instances...)
+	a.setStatus("Ładowanie statusu konta…")
+	go func() {
+		var wg sync.WaitGroup
+		var accounts []AccountInfo
+		var versions []string
+		var cliInstances []CLIInstance
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			res := runHorizonCLI(cli, 45*time.Second, horizonCLIArgs("account-list", nil)...)
+			accounts = parseAccounts(res.Output)
+		}()
+		go func() {
+			defer wg.Done()
+			res := runHorizonCLI(cli, 45*time.Second, horizonCLIArgs("versions-installed", nil)...)
+			versions = parseVersions(res.Output)
+		}()
+		go func() {
+			defer wg.Done()
+			res := runHorizonCLI(cli, 30*time.Second, horizonCLIArgs("instance-list", nil)...)
+			cliInstances = parseCLIInstances(res.Output)
+			if len(cliInstances) == 0 && res.Err != nil {
+				res = runHorizonCLI(cli, 30*time.Second, "instance", "list")
+				cliInstances = parseCLIInstances(res.Output)
+			}
+		}()
+		wg.Wait()
+		a.postToUI(func(string, error) {
+			a.accounts = accounts
+			a.versions = versions
+			a.accountKnown = true
+			if len(cliInstances) > 0 {
+				a.cliInstances = cliInstances
+				a.instances = reconcileInstances(local, cliInstances)
+				if inst, ok := pickInstance(a.instances, settings); ok {
+					a.settings.SelectedInstancePath = inst.Path
+					a.settings.SelectedInstanceName = inst.DisplayName()
+					a.settings.SelectedInstanceCLI = inst.CLIArgName()
+					a.saveSettings()
+				}
+				a.refreshInstanceControls()
 			}
 			a.refreshAccountVersionControls()
 			a.updateHomeStatus()
 			a.setStatus("Status odświeżony.")
+			if again, _ := a.remoteGate.finish(time.Now()); again {
+				a.fetchRemote(true)
+			}
 		})
+	}()
 }
 
 func (a *launcherApp) refreshAccountVersionControls() {
@@ -538,7 +792,11 @@ func (a *launcherApp) refreshAccountVersionControls() {
 		accLabels = append(accLabels, label)
 	}
 	if len(accLabels) == 0 {
-		accLabels = []string{"(brak zalogowanego konta)"}
+		if a.accountKnown {
+			accLabels = []string{"(brak zalogowanego konta)"}
+		} else {
+			accLabels = []string{"(sprawdzam konto…)"}
+		}
 	}
 	fillCombo(a.homeAccountCombo, accLabels, accSel)
 
@@ -557,16 +815,26 @@ func (a *launcherApp) refreshAccountVersionControls() {
 	}
 }
 
+// refreshModsAndPacks forces a background rescan; rendering uses cache.
 func (a *launcherApp) refreshModsAndPacks() {
-	inst, ok := a.selectedInstance()
+	a.modsDirty = true
+	if _, ok := a.cachedScan(); ok && a.section == secMods {
+		a.renderModsAndPacks()
+	}
+	a.requestScan()
+}
+
+func (a *launcherApp) renderModsAndPacks() {
+	scan, ok := a.cachedScan()
 	if !ok {
-		fillList(a.modsList, []string{"(brak instancji)"})
-		fillList(a.packsList, []string{"(brak instancji)"})
-		fillCombo(a.worldCombo, []string{"(brak światów)"}, 0)
-		fillList(a.datapacksList, []string{"(brak data packów)"})
+		fillList(a.modsList, []string{"(ładowanie…)"})
+		fillList(a.packsList, []string{"(ładowanie…)"})
+		fillCombo(a.worldCombo, []string{"(ładowanie…)"}, 0)
+		fillList(a.datapacksList, []string{"(ładowanie…)"})
 		return
 	}
-	a.mods = listInstalled(inst.Path)
+	a.modsDirty = false
+	a.mods = scan.Mods
 	var labels []string
 	for _, mod := range a.mods {
 		mark := "[ ]"
@@ -584,7 +852,11 @@ func (a *launcherApp) refreshModsAndPacks() {
 	if comboSel(a.packKindCombo) == 1 {
 		kind = "shader"
 	}
-	a.packs = listLocalPacks(inst.Path, kind)
+	if kind == "shader" {
+		a.packs = scan.ShaderPacks
+	} else {
+		a.packs = scan.ResourcePacks
+	}
 	var packLabels []string
 	for _, p := range a.packs {
 		packLabels = append(packLabels, p.Name)
@@ -594,7 +866,7 @@ func (a *launcherApp) refreshModsAndPacks() {
 	}
 	fillList(a.packsList, packLabels)
 
-	a.worlds = listWorlds(inst.Path)
+	a.worlds = scan.Worlds
 	if len(a.worlds) == 0 {
 		fillCombo(a.worldCombo, []string{"(brak światów)"}, 0)
 		fillList(a.datapacksList, []string{"(brak data packów)"})
@@ -606,7 +878,7 @@ func (a *launcherApp) refreshModsAndPacks() {
 }
 
 func (a *launcherApp) refreshDatapacks() {
-	inst, ok := a.selectedInstance()
+	scan, ok := a.cachedScan()
 	if !ok || len(a.worlds) == 0 {
 		return
 	}
@@ -614,7 +886,7 @@ func (a *launcherApp) refreshDatapacks() {
 	if idx < 0 || idx >= len(a.worlds) {
 		idx = 0
 	}
-	a.datapacks = worldDatapacks(inst.Path, a.worlds[idx])
+	a.datapacks = scan.Datapacks[a.worlds[idx]]
 	var labels []string
 	for _, p := range a.datapacks {
 		labels = append(labels, p.Name)
@@ -625,29 +897,43 @@ func (a *launcherApp) refreshDatapacks() {
 	fillList(a.datapacksList, labels)
 }
 
+// refreshGameSettings forces a background rescan; rendering uses cache.
 func (a *launcherApp) refreshGameSettings() {
+	a.gameDirty = true
+	if _, ok := a.cachedScan(); ok && a.section == secGameSettings {
+		a.renderGameSettings()
+	}
+	a.requestScan()
+}
+
+func (a *launcherApp) renderGameSettings() {
 	inst, ok := a.selectedInstance()
 	if !ok {
 		setText(a.gameCurrent, "Brak aktywnej instancji.")
 		return
 	}
-	if a.zoomStatus != 0 {
-		setText(a.zoomStatus, builtinZoomStatus(inst.Path).Describe())
+	scan, cached := a.cachedScan()
+	if !cached {
+		setText(a.gameCurrent, "Ładowanie ustawień instancji „"+inst.DisplayName()+"”…")
+		return
 	}
-	render, lod, _ := readGameSettings(inst.Path)
+	a.gameDirty = false
+	if a.zoomStatus != 0 && scan.ZoomText != "" {
+		setText(a.zoomStatus, scan.ZoomText)
+	}
 	setText(a.gameCurrent, fmt.Sprintf(
 		"Aktywna instancja: %s — render %d chunków, LOD %d chunków.",
-		inst.Name, render, lod))
-	setText(a.renderEdit, fmt.Sprintf("%d", render))
+		inst.DisplayName(), scan.Render, scan.LOD))
+	setText(a.renderEdit, fmt.Sprintf("%d", scan.Render))
 	lodOptions := []int{0, 64, 128, 256, 512, 1024}
 	sel := 3
 	for i, v := range lodOptions {
-		if v == lod {
+		if v == scan.LOD {
 			sel = i
 		}
 	}
 	sendMessage(a.lodCombo, cbSetCurSel, uintptr(sel), 0)
-	a.backups = listConfigBackups(inst.Path)
+	a.backups = scan.Backups
 	if len(a.backups) == 0 {
 		fillList(a.backupsList, []string{"(brak kopii — powstaną przy pierwszej zmianie)"})
 	} else {
