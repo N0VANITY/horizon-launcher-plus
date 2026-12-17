@@ -60,9 +60,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.2.1" }
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "v1.2.2" }
           $notes = @"
-          Horizon Launcher Plus 1.2.1 dla Windows x64.
+          Horizon Launcher Plus 1.2.2 dla Windows x64.
 
           Pobierz horizon-launcher-plus.exe i uruchom go. Program jest niepodpisany, więc Windows SmartScreen może pokazać ostrzeżenie: Więcej informacji -> Uruchom mimo to.
 
@@ -72,5 +72,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --clobber
           } else {
-            gh release create $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --title "Horizon Launcher Plus 1.2.1" --notes $notes
+            gh release create $tag dist/horizon-launcher-plus.exe dist/horizon-launcher-plus.exe.sha256 --title "Horizon Launcher Plus 1.2.2" --notes $notes
           }
