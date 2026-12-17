@@ -733,7 +733,7 @@ func analyzeJar(path string) (*JarReport, error) {
 	case "zoom":
 		rep.Verdict = "niepotrzebny"
 		rep.Reasons = append(rep.Reasons,
-			"Zoom w Javie zastępuje wbudowany zoom Horizon Launcher Plus (C + kółko, bez limitu 10×/50×).")
+			"Zoom w Javie zastępuje wbudowany zoom Horizon Launcher Plus (C + kółko, bez limitu).")
 		return rep, nil
 	case "library":
 		rep.Verdict = "niepotrzebny"
@@ -1431,15 +1431,16 @@ type Preset struct {
 	ZoomMaxX       int
 }
 
+// ZoomMaxX w presetach: 0 = zoom bez limitu.
 var presets = []Preset{
 	{"wydajnosc", "Wydajność",
-		"Maksymalne FPS: skromny render distance, LOD 64, wbudowany zoom bez limitu (C + kółko).", 8, 64, 1000000},
+		"Maksymalne FPS: skromny render distance, LOD 64, wbudowany zoom bez limitu (C + kółko).", 8, 64, 0},
 	{"zbalansowany", "Zbalansowany (polecany)",
-		"Polecany start: render 12 + LOD 256 (przykład z dokumentacji Horizona), wbudowany zoom bez limitu (C + kółko).", 12, 256, 1000000},
+		"Polecany start: render 12 + LOD 256 (przykład z dokumentacji Horizona), wbudowany zoom bez limitu (C + kółko).", 12, 256, 0},
 	{"daleki-widok", "Daleki widok",
-		"Daleko widać: render 16 + LOD 512, wbudowany zoom bez limitu (C + kółko). Wymaga mocniejszego GPU.", 16, 512, 1000000},
+		"Daleko widać: render 16 + LOD 512, wbudowany zoom bez limitu (C + kółko). Wymaga mocniejszego GPU.", 16, 512, 0},
 	{"maksymalny", "Maksymalny",
-		"LOD 1024 chunków i wbudowany zoom bez limitu (C + kółko). Na zintegrowanym GPU Horizon sam ograniczy daleki teren.", 16, 1024, 1000000},
+		"LOD 1024 chunków i wbudowany zoom bez limitu (C + kółko). Na zintegrowanym GPU Horizon sam ograniczy daleki teren.", 16, 1024, 0},
 }
 
 func presetByKey(key string) (Preset, bool) {
@@ -1456,8 +1457,8 @@ func (p Preset) FullDescription() string {
 		p.Label, p.RenderDistance, p.LodDistance, p.Opis)
 }
 
-const zoomNote = "Wbudowany zoom Horizon Launcher Plus: przytrzymaj C i kręć kółkiem myszy. " +
-	"Bez limitu produktowego 10×/50× (bezpiecznik numeryczny 1 000 000×). " +
+const zoomNote = "Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej. " +
+	"Nie ma ściany 50×/1000×; opcjonalny limit ustawisz tylko świadomie w Ustawieniach gry. " +
 	"Zoom powiększa tylko to, co gra już rysuje — daleki teren daje LOD, nie zoom."
 
 func mergeKeyValueFile(path string, updates map[string]string) error {
@@ -1523,7 +1524,7 @@ func applyPreset(instance, presetKey string) (map[string]interface{}, error) {
 	}
 	record := map[string]interface{}{
 		"preset": preset.Key, "render_distance_chunki": preset.RenderDistance,
-		"lod_distance_chunki": preset.LodDistance, "zoom_cel_x": preset.ZoomMaxX,
+		"lod_distance_chunki": preset.LodDistance, "zoom_bez_limitu": preset.ZoomMaxX == 0,
 		"zoom_uwaga": zoomNote, "opis": preset.Opis,
 	}
 	if backup != "" {

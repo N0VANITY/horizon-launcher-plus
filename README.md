@@ -1,17 +1,17 @@
-# Horizon Launcher Plus 1.4.0 — pełny polski launcher Horizona
+# Horizon Launcher Plus 1.4.1 — pełny polski launcher Horizona
 
 ## Pobieranie
 
-Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.0**
+Gotowy plik Windows **`horizon-launcher-plus.exe`** w wersji **1.4.1**
 jest przekazywany bezpośrednio jako plik do pobrania, a po zmianie
 pliku `VERSION` automatyczny workflow GitHub Actions buduje go
-i publikuje w zakładce **Releases** jako **v1.4.0**.
+i publikuje w zakładce **Releases** jako **v1.4.1**.
 Program jest niepodpisany, więc SmartScreen może pokazać ostrzeżenie:
 „Więcej informacji → Uruchom mimo to". To główny punkt wejścia do gry:
 start, instalacja, instancje, wersje, mody i paczki, ustawienia widoku,
 serwery, logi i ustawienia launchera w jednym polskim interfejsie.
 
-Wersja 1.4.0 odwzorowuje referencyjny wygląd podany przez Jakuba:
+Wersja 1.4.1 zachowuje odwzorowany w 1.4.0 referencyjny wygląd podany przez Jakuba:
 ciemne granatowe okno z fioletową mgławicą i gwiazdkami, nagłówek
 **HORIZON LAUNCHER**, profil użytkownika (nazwa wybranego konta
 Microsoft i okrągły awatar z inicjałem) w prawym górnym rogu, sidebar
@@ -30,6 +30,17 @@ fioletu; świadomie inny motyw jest zachowany. Tło z mgławicą jest
 generowane raz do cache bitmapy, karty i przyciski rysują się tylko
 przy własnym odmalowaniu — bez animacji, timera hover i repaintu przy
 ruchu myszy, żeby nie mrugać na słabym laptopie.
+
+Wersja 1.4.1: **zoom bez limitu**. Przytrzymaj **C** i kręć kółkiem
+myszy — każde kręcenie przybliża bardziej, bez ściany 50×/1000×/
+1 000 000×. Stan zooma jest logarytmiczny, więc rośnie po tysiącach
+kroków bez przepełnienia, a odkręcanie działa także z bardzo dużych
+wartości. W sekcji **Ustawienia gry — widok i zoom** jest karta
+„Zoom bez limitu” z opcjonalnym limitem (presety i własne pole)
+tylko na świadome życzenie; domyślnie limit jest wyłączony.
+Techniczny sufit wartości przekazywanej do API Horizona (1e30)
+chroni jedynie przed inf/NaN w f32, a silnik może wcześniej
+przycinać skrajne FOV przy projekcji.
 
 Wersja 1.3.1 porządkowała ekran Start i dodała personalizację, ale
 wygląd uznano za zbyt surowy; 1.4.0 zastępuje go stylem z referencji
@@ -69,8 +80,8 @@ niego, zamiast blokować grę. Wersja 1.2.1 naprawiła błąd GRAJ
 „No instance Horizon (główna)”, zawieszanie interfejsu przy
 odświeżaniu i uprościła ekran Start. Wbudowany, praktycznie
 nielimitowany zoom z wersji 1.2.0 zostaje: w grze
-przytrzymaj klawisz **C** i kręć kółkiem myszy — bez limitu 10×/50×
-(jedyny bezpiecznik to 1 000 000× przeciw przepełnieniu liczb). Zoom jest
+przytrzymaj klawisz **C** i kręć kółkiem myszy — bez limitu — każde kręcenie
+przybliża bardziej (stan logarytmiczny od 1.4.1). Zoom jest
 osadzony w pliku `.exe`, sam instaluje się i włącza dla wybranej instancji
 przy uruchomieniu gry; pierwszy raz oficjalny launcher Horizona kompiluje
 jego kod natywny po jednorazowej zgodzie w launcherze. Nie trzeba pobierać
@@ -96,7 +107,7 @@ Java Edition.
   zgodności, konwersja z cache przy instalacji, rejestr/Modrinth,
   resource/shader/data packi.
 - **Ustawienia gry** — presety, render distance, LOD do 1024, wbudowany
-  zoom bez limitu (C + kółko myszy) ze statusem i przyciskiem instalacji,
+  zoom bez limitu (C + kółko, każde kręcenie przybliża bardziej) z kartą ustawień, opcjonalnym limitem i przyciskiem instalacji,
   kopie konfiguracji.
 - **Serwery** — multiplayer i serwery dedykowane (podstawy przez CLI).
 - **Logi i diagnostyka** — logi, autotest, benchmark FPS.
@@ -109,7 +120,7 @@ Autotest: `horizon-launcher-plus.exe --selftest` (raport obok programu).
 ## Uczciwie o ograniczeniach
 
 Kod Java modów nie wykona się w Horizonie — automatycznie przechodzą dane
-i assety, logika wymaga portu. Wbudowany zoom nie ma limitu produktowego;
+i assety, logika wymaga portu. Wbudowany zoom domyślnie nie ma limitu — każde kręcenie kółkiem przybliża bardziej;
 przy skrajnych powiększeniach silnik może przycinać FOV przy projekcji,
 a zoom powiększa tylko teren już rysowany (daleki widok daje LOD).
 Parytet FPS wymaga pomiaru na Twoim komputerze (`BENCHMARK.md`). Pełny

@@ -357,7 +357,7 @@ class PresetTest(unittest.TestCase):
                 "lodDistance:0\ngpuCulling:auto\n", encoding="utf-8")
             record = hm.apply_preset(inst, "zbalansowany")
             self.assertEqual(record["lod_distance_chunki"], 256)
-            self.assertEqual(record["zoom_cel_x"], 1000000)
+            self.assertTrue(record["zoom_bez_limitu"])
             graphics = (inst / "horizon-graphics.txt").read_text(encoding="utf-8")
             options = (inst / "options.txt").read_text(encoding="utf-8")
             self.assertIn("lodDistance:256", graphics)
@@ -370,7 +370,7 @@ class PresetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             record = hm.apply_preset(Path(td), "maksymalny")
             self.assertEqual(record["lod_distance_chunki"], 1024)
-            self.assertEqual(record["zoom_cel_x"], 1000000)
+            self.assertTrue(record["zoom_bez_limitu"])
 
 
 class CliTest(unittest.TestCase):
@@ -472,16 +472,29 @@ class ExtraSecurityRulesTest(unittest.TestCase):
 
 
 class BuiltinZoomTest(unittest.TestCase):
-    def test_scroll_bez_limitu_produktowego(self):
-        z = hm.BUILTIN_ZOOM_START
-        for _ in range(60):
-            z = hm.zoom_factor_after_scroll(z, 1)
-        self.assertGreater(z, 50)
-        self.assertGreater(z, 10000)
-        self.assertEqual(hm.zoom_factor_after_scroll(hm.BUILTIN_ZOOM_MAX_SAFETY, 100),
-                         hm.BUILTIN_ZOOM_MAX_SAFETY)
+    def test_scroll_bez_limitu_kazdy_krok_przybliza(self):
+        import math
+        log_z = math.log(hm.BUILTIN_ZOOM_START)
+        for _ in range(10000):
+            nxt = hm.zoom_log_after_scroll(log_z, 1)
+            self.assertGreater(nxt, log_z)
+            self.assertTrue(math.isfinite(nxt))
+            log_z = nxt
+        self.assertGreater(log_z, math.log(1_000_000))
+        factor = hm.zoom_factor_from_log(log_z)
+        self.assertTrue(math.isfinite(factor) and factor > 1_000_000)
+        for _ in range(10000):
+            nxt = hm.zoom_log_after_scroll(log_z, -1)
+            self.assertLess(nxt, log_z)
+            log_z = nxt
+        self.assertAlmostEqual(log_z, math.log(hm.BUILTIN_ZOOM_START), places=9)
         self.assertEqual(hm.zoom_factor_after_scroll(hm.BUILTIN_ZOOM_MIN, -100),
                          hm.BUILTIN_ZOOM_MIN)
+        # Opcjonalny limit tylko po świadomym wyborze.
+        self.assertEqual(hm.zoom_log_after_scroll(math.log(4), 10000, 50),
+                         math.log(50))
+        self.assertEqual(hm.zoom_log_after_scroll(math.log(4), 10000, 1000),
+                         math.log(1000))
 
     def test_pakiet_i_instalacja_idempotentna(self):
         pkg = hm.builtin_zoom_package()
@@ -492,6 +505,8 @@ class BuiltinZoomTest(unittest.TestCase):
         self.assertIn("horizon-mod.toml", names)
         self.assertIn("src/lib.rs", names)
         self.assertIn("key.keyboard.c", src)
+        self.assertIn("pub const MAX: f64 = 0.0;", src)
+        self.assertNotIn("MAX_SAFETY", src)
         with tempfile.TemporaryDirectory() as td:
             inst = Path(td)
             st = hm.install_builtin_zoom(inst)

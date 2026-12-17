@@ -546,7 +546,7 @@ def analyze_jar(path: Path, limits: Limits = DEFAULT_LIMITS) -> JarReport:
         rep.verdict = "niepotrzebny"
         rep.reasons.append(
             "Zoom w Javie zastępuje wbudowany zoom Horizon Launcher Plus "
-            "(przytrzymaj C i kręć kółkiem, bez limitu 10×/50×).")
+            "(przytrzymaj C i kręć kółkiem, bez limitu — każde kręcenie przybliża bardziej).")
         return rep
     if known == "library":
         rep.verdict = "niepotrzebny"
@@ -1028,26 +1028,51 @@ def list_installed(instance: Path) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 BUILTIN_ZOOM_MOD_ID = "horizon_plus_zoom"
-BUILTIN_ZOOM_VERSION = "1.3.0"
+BUILTIN_ZOOM_VERSION = "1.4.1"
 BUILTIN_ZOOM_KEY = "C"
 BUILTIN_ZOOM_START = 4.0
 BUILTIN_ZOOM_MIN = 1.25
-BUILTIN_ZOOM_MAX_SAFETY = 1_000_000.0
+BUILTIN_ZOOM_TECHNICAL_MAX = 1e30  # sufit factor f32, nie limit zooma
+BUILTIN_ZOOM_DEFAULT_MAX = 0  # 0 = bez limitu
 BUILTIN_ZOOM_SCROLL_STEP = 1.25
 _ZOOMMOD_DIR = Path(__file__).resolve().parent / "windows-app" / "zoommod"
 
 
-def zoom_factor_after_scroll(current: float, steps: float) -> float:
-    """Ta sama logika co w zoommod/src/lib.rs: scroll mnoży bez limitu
-    produktowego, tylko bezpiecznik numeryczny 1 000 000x."""
+def _normalize_zoom_max(value: int) -> int:
+    return value if value == 0 or 2 <= value <= 1_000_000_000 else 0
+
+
+def zoom_log_after_scroll(current_log: float, steps: float, max_zoom: int = 0) -> float:
+    """Ta sama logika co w zoommod/src/lib.rs: stan logarytmiczny,
+    domyślnie bez limitu — każdy krok przybliża bardziej."""
     import math
-    if not (math.isfinite(current) and math.isfinite(steps)):
-        return BUILTIN_ZOOM_START
-    return min(BUILTIN_ZOOM_MAX_SAFETY,
-               max(BUILTIN_ZOOM_MIN, current * BUILTIN_ZOOM_SCROLL_STEP ** steps))
+    max_zoom = _normalize_zoom_max(max_zoom)
+    start = min(BUILTIN_ZOOM_START, max_zoom) if max_zoom else BUILTIN_ZOOM_START
+    if not (math.isfinite(current_log) and math.isfinite(steps)):
+        return math.log(start)
+    z = max(math.log(BUILTIN_ZOOM_MIN),
+            current_log + steps * math.log(BUILTIN_ZOOM_SCROLL_STEP))
+    return min(z, math.log(max_zoom)) if max_zoom else z
 
 
-def builtin_zoom_package() -> bytes:
+def zoom_factor_from_log(log_factor: float) -> float:
+    import math
+    if math.isnan(log_factor) or log_factor == -math.inf:
+        return BUILTIN_ZOOM_MIN
+    if log_factor >= math.log(BUILTIN_ZOOM_TECHNICAL_MAX):
+        return BUILTIN_ZOOM_TECHNICAL_MAX
+    return max(BUILTIN_ZOOM_MIN, math.exp(log_factor))
+
+
+def zoom_factor_after_scroll(current: float, steps: float, max_zoom: int = 0) -> float:
+    import math
+    if not math.isfinite(current) or current <= 0:
+        current = BUILTIN_ZOOM_START
+    return zoom_factor_from_log(
+        zoom_log_after_scroll(math.log(current), steps, max_zoom))
+
+
+def builtin_zoom_package(max_zoom: int = 0) -> bytes:
     """Pakuje osadzone źródło moda zoomu do deterministycznego .hmod."""
     buf = io.BytesIO()
     files = sorted(p for p in _ZOOMMOD_DIR.rglob("*") if p.is_file())
@@ -1056,7 +1081,13 @@ def builtin_zoom_package() -> bytes:
             info = zipfile.ZipInfo(path.relative_to(_ZOOMMOD_DIR).as_posix(),
                                    date_time=(2026, 12, 17, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
-            zf.writestr(info, path.read_bytes())
+            data = path.read_bytes()
+            rel = path.relative_to(_ZOOMMOD_DIR).as_posix()
+            max_zoom = _normalize_zoom_max(max_zoom)
+            if rel == "src/lib.rs":
+                data = data.replace(b"pub const MAX: f64 = 0.0;",
+                                    f"pub const MAX: f64 = {max_zoom}.0;".encode())
+            zf.writestr(info, data)
     return buf.getvalue()
 
 
@@ -1069,9 +1100,9 @@ def _is_our_zoom_package(data: bytes) -> bool:
     return f'id = "{BUILTIN_ZOOM_MOD_ID}"' in text and "Horizon Plus Zoom" in text
 
 
-def builtin_zoom_status(instance: Path) -> dict:
+def builtin_zoom_status(instance: Path, max_zoom: int = 0) -> dict:
     dest = instance / "horizon-native-mods" / f"{BUILTIN_ZOOM_MOD_ID}.hmod"
-    pkg = builtin_zoom_package()
+    pkg = builtin_zoom_package(max_zoom)
     installed = dest.is_file()
     up_to_date = installed and dest.read_bytes() == pkg
     foreign = installed and not up_to_date and not _is_our_zoom_package(dest.read_bytes())
@@ -1083,13 +1114,13 @@ def builtin_zoom_status(instance: Path) -> dict:
             if m and m.group(1) == BUILTIN_ZOOM_MOD_ID:
                 enabled = m.group(2) == "true"
     return {"installed": installed, "enabled": enabled, "up_to_date": up_to_date,
-            "foreign": foreign, "path": str(dest)}
+            "foreign": foreign, "path": str(dest), "max_zoom": _normalize_zoom_max(max_zoom)}
 
 
-def install_builtin_zoom(instance: Path) -> dict:
+def install_builtin_zoom(instance: Path, max_zoom: int = 0) -> dict:
     """Instaluje/aktualizuje wbudowany zoom i włącza go. Idempotentne;
     cudzych plików nie nadpisuje."""
-    st = builtin_zoom_status(instance)
+    st = builtin_zoom_status(instance, max_zoom)
     if st["foreign"]:
         raise ModToolError(
             f"W instancji jest inny plik {st['path']}, który nie jest zoomem "
@@ -1100,10 +1131,10 @@ def install_builtin_zoom(instance: Path) -> dict:
                                        f"horizon-native-mods/{BUILTIN_ZOOM_MOD_ID}.hmod"])
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".hmod.tmp")
-        tmp.write_bytes(builtin_zoom_package())
+        tmp.write_bytes(builtin_zoom_package(max_zoom))
         tmp.replace(dest)
     set_mod_enabled(instance, BUILTIN_ZOOM_MOD_ID, True)
-    return builtin_zoom_status(instance)
+    return builtin_zoom_status(instance, max_zoom)
 
 
 # ---------------------------------------------------------------------------
@@ -1112,25 +1143,25 @@ def install_builtin_zoom(instance: Path) -> dict:
 
 # Wartości zgodne z dokumentacją Horizona: LOD 64/128/256/512/1024 chunków,
 # renderDistance w options.txt. Zoom jest wbudowany w launcher (od 1.2.0):
-# przytrzymaj C i kręć kółkiem — bez limitu produktowego 10x/50x, tylko
-# bezpiecznik numeryczny 1 000 000x w modzie zoomu.
+# przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej,
+# bez limitu (zoom_max_x = 0).
 PRESETS: dict[str, dict] = {
     "wydajnosc": {
         "opis": "Maksymalne FPS: skromny render distance, LOD 64, wbudowany zoom bez limitu (C + kółko).",
-        "render_distance": 8, "lod_distance": 64, "zoom_max_x": 1000000,
+        "render_distance": 8, "lod_distance": 64, "zoom_max_x": 0,
     },
     "zbalansowany": {
         "opis": "Polecany start: render 12 + LOD 256 (przykład z dokumentacji Horizona), wbudowany zoom bez limitu (C + kółko).",
-        "render_distance": 12, "lod_distance": 256, "zoom_max_x": 1000000,
+        "render_distance": 12, "lod_distance": 256, "zoom_max_x": 0,
     },
     "daleki-widok": {
         "opis": "Daleko widać: render 16 + LOD 512, wbudowany zoom bez limitu (C + kółko). Wymaga mocniejszego GPU.",
-        "render_distance": 16, "lod_distance": 512, "zoom_max_x": 1000000,
+        "render_distance": 16, "lod_distance": 512, "zoom_max_x": 0,
     },
     "maksymalny": {
         "opis": "LOD 1024 chunków i wbudowany zoom bez limitu (C + kółko). "
                 "Na zintegrowanym GPU Horizon sam ograniczy daleki teren.",
-        "render_distance": 16, "lod_distance": 1024, "zoom_max_x": 1000000,
+        "render_distance": 16, "lod_distance": 1024, "zoom_max_x": 0,
     },
 }
 
@@ -1169,10 +1200,9 @@ def apply_preset(instance: Path, preset_name: str) -> dict:
         "preset": preset_name,
         "render_distance_chunki": preset["render_distance"],
         "lod_distance_chunki": preset["lod_distance"],
-        "zoom_cel_x": preset["zoom_max_x"],
-        "zoom_uwaga": ("Wbudowany zoom Horizon Launcher Plus: przytrzymaj C i kręć "
-                       "kółkiem myszy. Bez limitu produktowego 10x/50x "
-                       "(bezpiecznik numeryczny 1 000 000x). Zoom powiększa tylko "
+        "zoom_bez_limitu": preset["zoom_max_x"] == 0,
+        "zoom_uwaga": ("Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde "
+                       "kręcenie przybliża bardziej. Zoom powiększa tylko "
                        "to, co gra już rysuje — daleki teren daje LOD, nie zoom."),
         "opis": preset["opis"],
         "kopia_zapasowa": str(backup) if backup is not None else None,

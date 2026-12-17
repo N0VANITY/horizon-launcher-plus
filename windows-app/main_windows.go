@@ -251,7 +251,9 @@ func handleCommand(id, code int) {
 				setText(a.gamePresetDesc, presets[idx].FullDescription())
 			}
 		}
-	case idGameApplyPreset, idGameApplyCustom, idBackupRestore, idGameRefresh, idGameZoomInstall:
+	case idGameApplyPreset, idGameApplyCustom, idBackupRestore, idGameRefresh, idGameZoomInstall, idGameZoomApply,
+		idGameZoomPreset0, idGameZoomPreset0 + 1, idGameZoomPreset0 + 2, idGameZoomPreset0 + 3,
+		idGameZoomPreset0 + 4, idGameZoomPreset0 + 5, idGameZoomPreset0 + 6:
 		a.gameSettingsAction(id)
 	case idSrvAdd, idSrvRemove, idSrvJoin, idSrvRefresh, idHostedCreate,
 		idHostedStart, idHostedStop, idHostedStatus, idHostedLogs,

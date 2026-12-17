@@ -441,6 +441,7 @@ type homeStatusData struct {
 	LOD          int
 	Mods         int
 	ScanKnown    bool
+	ZoomMax      int // 0 = bez limitu
 }
 
 // formatHomeStatus is intentionally short and path-free. Full paths live
@@ -449,7 +450,7 @@ func formatHomeStatus(d homeStatusData) string {
 	if d.Loading && d.InstanceName == "" && !d.AccountKnown {
 		return "Startuję… sprawdzam Horizon w tle.\n" +
 			"Okno jest już gotowe; instancja i konto pojawią się etapami.\n\n" +
-			"Zoom: wbudowany — w grze przytrzymaj C i kręć kółkiem myszy."
+			"Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej."
 	}
 	var b strings.Builder
 	if d.CLIFound {
@@ -480,7 +481,7 @@ func formatHomeStatus(d homeStatusData) string {
 	if d.Loading {
 		b.WriteString("• Odświeżam status w tle…\n")
 	}
-	b.WriteString("\nZoom: wbudowany — w grze przytrzymaj C i kręć kółkiem myszy (bez limitu).")
+	fmt.Fprintf(&b, "\nZoom: %s. Przytrzymaj C i kręć kółkiem myszy.", zoomMaxLabel(d.ZoomMax))
 	return b.String()
 }
 
@@ -502,7 +503,7 @@ type instanceScan struct {
 	ValidateMsg   string
 }
 
-func scanInstance(inst InstanceCandidate) instanceScan {
+func scanInstance(inst InstanceCandidate, zoomMax int) instanceScan {
 	scan := instanceScan{Path: inst.Path, Known: true, Datapacks: map[string][]PackInfo{}}
 	if inst.Path == "" {
 		scan.ValidateMsg = "Folder instancji nie jest znany lokalnie — wybierz go ręcznie w sekcji Instancje."
@@ -521,7 +522,7 @@ func scanInstance(inst InstanceCandidate) instanceScan {
 		scan.Datapacks[world] = worldDatapacks(inst.Path, world)
 	}
 	scan.Backups = listConfigBackups(inst.Path)
-	scan.ZoomText = builtinZoomStatus(inst.Path).Describe()
+	scan.ZoomText = builtinZoomStatus(inst.Path, zoomMax).Describe()
 	return scan
 }
 

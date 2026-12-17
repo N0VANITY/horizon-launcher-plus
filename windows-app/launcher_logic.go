@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,7 +30,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.4.0"
+const launcherVersion = "1.4.1"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
@@ -63,6 +64,7 @@ type LauncherSettings struct {
 	LastInstancePlayed   string           `json:"last_instance_played"`
 	LocalServers         []Server         `json:"local_servers,omitempty"`
 	ZoomTrustGranted     bool             `json:"zoom_trust_granted,omitempty"`
+	ZoomMax              int              `json:"zoom_max,omitempty"` // 0 = bez limitu (domyślnie)
 	CachedInstances      []CachedInstance `json:"cached_instances,omitempty"`
 	CachedAccount        string           `json:"cached_account,omitempty"`
 	CachedVersions       []string         `json:"cached_versions,omitempty"`
@@ -135,6 +137,7 @@ func migrateLauncherSettings(settings *LauncherSettings) {
 	if settings.SelectedInstanceName == fakeMainInstanceName {
 		settings.SelectedInstanceName = "Horizon"
 	}
+	settings.ZoomMax = normalizeZoomMax(settings.ZoomMax)
 	settings.SelectedInstanceCLI = sanitizeCLIInstanceName(settings.SelectedInstanceCLI)
 	if settings.SelectedInstanceCLI == "" && settings.SelectedInstanceName == "Horizon" {
 		settings.SelectedInstanceCLI = "Horizon"
@@ -1621,23 +1624,42 @@ func runLauncherSelfTest() (string, error) {
 	_ = step("łączenie powtórnych odświeżeń (cache/debounce)", nil)
 
 	// Wbudowany zoom: instalacja, włączenie, idempotencja, logika scrolla.
-	zst, zerr := installBuiltinZoom(instPath)
+	zst, zerr := installBuiltinZoom(instPath, defaultZoomMax)
 	if zerr != nil || !zst.Installed || !zst.Enabled || !zst.UpToDate {
 		err = fmt.Errorf("wbudowany zoom: %+v %v", zst, zerr)
 		_ = step("instalacja wbudowanego zoomu", err)
 		return strings.Join(lines, "\n"), err
 	}
-	_ = step("instalacja i włączenie wbudowanego zoomu (C + kółko, bez limitu)", nil)
-	z := builtinZoomStart
-	for i := 0; i < 60; i++ {
-		z = zoomFactorAfterScroll(z, 1)
+	_ = step("instalacja i włączenie wbudowanego zoomu bez limitu (C + kółko)", nil)
+	// Zoom bez limitu: tysiące kroków, każdy przybliża bardziej,
+	// bez inf/NaN, a odkręcanie wraca z bardzo dużych wartości.
+	logZ := math.Log(builtinZoomStart)
+	zoomOK := true
+	for i := 0; i < 10000; i++ {
+		next := zoomLogAfterScroll(logZ, 1, defaultZoomMax)
+		if !(next > logZ) || math.IsInf(next, 0) || math.IsNaN(next) {
+			zoomOK = false
+			break
+		}
+		logZ = next
 	}
-	if z <= 10000 {
-		err = fmt.Errorf("zoom po 60 krokach: %v", z)
-		_ = step("zoom bez limitu produktowego", err)
+	if f := zoomFactorFromLog(logZ); math.IsInf(f, 0) || math.IsNaN(f) || f <= 1_000_000 {
+		zoomOK = false
+	}
+	for i := 0; i < 10000 && zoomOK; i++ {
+		next := zoomLogAfterScroll(logZ, -1, defaultZoomMax)
+		if !(next < logZ) {
+			zoomOK = false
+			break
+		}
+		logZ = next
+	}
+	if !zoomOK || math.Abs(logZ-math.Log(builtinZoomStart)) > 1e-9 {
+		err = fmt.Errorf("zoom bez limitu po 10000 kroków tam i z powrotem: log=%v", logZ)
+		_ = step("zoom bez limitu (10000 kroków)", err)
 		return strings.Join(lines, "\n"), err
 	}
-	_ = step("zoom bez limitu produktowego (60 kroków > 10000x)", nil)
+	_ = step("zoom bez limitu: 10000 kroków w górę i w dół, bez ściany", nil)
 
 	// Log diagnostyczny: zapis, maskowanie sekretów, raport, marker awarii.
 	diagDir := filepath.Join(dir, "diagdata")

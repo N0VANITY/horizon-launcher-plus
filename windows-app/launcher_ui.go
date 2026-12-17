@@ -201,9 +201,9 @@ func buildStartSection(a *launcherApp) {
 	a.buttonRaw(s, "Odśwież", contentX+782, 736, 150, 36, idAccountRefresh)
 	a.gameStatus = a.labelRaw(s, "Status gry: nieuruchomiona z tego launchera.",
 		contentX+24, 782, 284, 36, true)
-	zoomHint := a.labelRaw(s, "Zoom w grze: przytrzymaj C i kręć kółkiem myszy.",
+	a.homeZoomHint = a.labelRaw(s, "Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej.",
 		contentX+324, 782, 284, 36, false)
-	a.setColorRole(zoomHint, colorRoleMuted)
+	a.setColorRole(a.homeZoomHint, colorRoleMuted)
 	a.buttonRaw(s, "Wyloguj", contentX+624, 782, 150, 36, idAccountSignOut)
 	a.buttonRaw(s, "Oficjalny", contentX+782, 782, 150, 36, idOpenOfficial)
 	a.lastPlayed = a.labelRaw(s, "", contentX+474, 712, 134, 20, false)
@@ -334,16 +334,31 @@ func buildGameSettingsSection(a *launcherApp) {
 	fillCombo(a.lodCombo, []string{"0", "64", "128", "256", "512", "1024"}, 3)
 	a.button(s, "Zastosuj własne", contentX+800, 230, 140, 36, idGameApplyCustom)
 
-	a.zoomStatus = a.label(s, "Wbudowany zoom: przytrzymaj C i kręć kółkiem myszy — bez limitu 10×/50×. "+
-		"Instaluje się sam przy uruchomieniu gry. Zoom powiększa tylko rysowany teren — daleki widok daje LOD (do 1024 chunków). "+
-		"Na serwerach obowiązują zasady serwera.",
-		contentX, 286, 700, 52, false)
-	a.button(s, "Zainstaluj / włącz zoom", contentX+720, 286, 220, 44, idGameZoomInstall)
+	// Karta zoomu: domyślnie BEZ LIMITU — każde kręcenie przybliża
+	// bardziej. Opcjonalny limit tylko po świadomym wyborze.
+	a.group(s, "Zoom bez limitu (C + kółko myszy)", contentX, 278, contentW, 168)
+	a.zoomStatus = a.label(s, "Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej. "+
+		"Instaluje się sam przy uruchomieniu gry.",
+		contentX+20, 312, 900, 40, false)
+	a.label(s, "Opcjonalny limit (×):", contentX+20, 362, 190, 22, true)
+	a.zoomMaxEdit = a.edit(s, contentX+214, 356, 130, 34, false, false)
+	setText(a.zoomMaxEdit, zoomMaxEditText(a.settings.ZoomMax))
+	a.button(s, "Zastosuj zoom", contentX+356, 354, 170, 38, idGameZoomApply)
+	a.button(s, "Zainstaluj / włącz zoom", contentX+540, 354, 240, 38, idGameZoomInstall)
+	presetX := int32(contentX + 20)
+	for i, preset := range zoomMaxPresets {
+		w := int32(104)
+		if preset == unlimitedZoomMax {
+			w = 150
+		}
+		a.button(s, zoomMaxPresetLabel(preset), presetX, 402, w, 34, idGameZoomPreset0+i)
+		presetX += w + 10
+	}
 
-	a.label(s, "Kopie zapasowe konfiguracji aktywnej instancji:", contentX, 356, 520, 22, true)
-	a.backupsList = a.list(s, contentX, 382, 520, 220, idBackupsList)
-	a.button(s, "Przywróć wybraną kopię", contentX+540, 382, 280, 44, idBackupRestore)
-	a.button(s, "Odśwież ustawienia", contentX+540, 440, 280, 40, idGameRefresh)
+	a.label(s, "Kopie zapasowe konfiguracji aktywnej instancji:", contentX, 462, 520, 22, true)
+	a.backupsList = a.list(s, contentX, 488, 520, 118, idBackupsList)
+	a.button(s, "Przywróć wybraną kopię", contentX+540, 488, 280, 42, idBackupRestore)
+	a.button(s, "Odśwież ustawienia", contentX+540, 540, 280, 40, idGameRefresh)
 	a.label(s, "Przed każdą zmianą zapisuję kopię options.txt i horizon-graphics.txt. "+
 		"Przywracanie też najpierw kopiuje bieżące ustawienia, więc jest odwracalne.",
 		contentX, 618, contentW, 40, false)
@@ -818,7 +833,7 @@ func (a *launcherApp) requestScan() {
 	}
 	guardGo("skan-instancji", func() {
 		scanStarted := time.Now()
-		scan := scanInstance(inst)
+		scan := scanInstance(inst, a.settings.ZoomMax)
 		diagTimed("skan-instancji", scanStarted, nil)
 		a.postToUI(func(string, error) {
 			if a.scanCache == nil {
@@ -961,6 +976,7 @@ func (a *launcherApp) updateHomeStatus() {
 		Loading:      a.loading,
 		Version:      a.settings.SelectedVersion,
 		AccountKnown: a.accountKnown,
+		ZoomMax:      a.settings.ZoomMax,
 	}
 	if inst, ok := a.selectedInstance(); ok {
 		data.InstanceName = inst.DisplayName()
@@ -982,6 +998,13 @@ func (a *launcherApp) updateHomeStatus() {
 		}
 	}
 	setText(a.homeStatus, crlf(formatHomeStatus(data)))
+	if a.homeZoomHint != 0 {
+		if a.settings.ZoomMax == unlimitedZoomMax {
+			setText(a.homeZoomHint, "Zoom bez limitu: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej.")
+		} else {
+			setText(a.homeZoomHint, "Zoom: przytrzymaj C i kręć kółkiem ("+zoomMaxLabel(a.settings.ZoomMax)+").")
+		}
+	}
 
 	var diag strings.Builder
 	if a.cli == "" {

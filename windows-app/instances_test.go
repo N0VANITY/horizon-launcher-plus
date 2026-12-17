@@ -211,7 +211,7 @@ func TestHomeStatusIsShortAndPathFree(t *testing.T) {
 		AccountName: "Jakub", AccountKnown: true,
 		Render: 12, LOD: 256, Mods: 3, ScanKnown: true,
 	})
-	for _, want := range []string{"Horizon (główna)", "Jakub", "C i kręć kółkiem"} {
+	for _, want := range []string{"Horizon (główna)", "Jakub", "bez limitu — każde kręcenie przybliża bardziej"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("status %q missing %q", text, want)
 		}
@@ -227,13 +227,13 @@ func TestHomeStatusIsShortAndPathFree(t *testing.T) {
 	}
 }
 
-func TestVersionIs140(t *testing.T) {
-	if launcherVersion != "1.4.0" {
+func TestVersionIs141(t *testing.T) {
+	if launcherVersion != "1.4.1" {
 		t.Fatalf("launcherVersion = %s", launcherVersion)
 	}
-	// Paczka zoomu celowo zostaje w wersji 1.3.0: jej uses.json i pin
-	// buildu są sprawdzone, a 1.4.0 zmienia tylko GUI i personalizację.
-	if builtinZoomVersion != "1.3.0" {
+	// Paczka zoomu 1.4.1: logarytmiczny zoom bez limitu; uses.json
+	// i pin buildu bez zmian (te same hooki, linia Zoom bez zmian).
+	if builtinZoomVersion != "1.4.1" {
 		t.Fatalf("builtinZoomVersion = %s", builtinZoomVersion)
 	}
 }

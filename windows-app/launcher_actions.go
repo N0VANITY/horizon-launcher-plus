@@ -130,7 +130,7 @@ func (a *launcherApp) confirmZoomTrust() bool {
 		return true
 	}
 	if !confirmBox(a.hwnd, "Wbudowany zoom — jednorazowa zgoda",
-		"Zoom jest już wbudowany w ten launcher (przytrzymaj C i kręć kółkiem myszy, bez limitu 10×/50×).\n\n"+
+		"Zoom bez limitu jest już wbudowany w ten launcher: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej.\n\n"+
 			"Żeby działał w grze, oficjalny launcher Horizona musi raz skompilować jego kod natywny na Twoim komputerze. "+
 			"Kod natywny działa bez piaskownicy, z Twoimi uprawnieniami — źródło jest w repozytorium launchera (windows-app/zoommod).\n\n"+
 			"Zgadzasz się na zbudowanie wbudowanego zoomu?") {
@@ -150,6 +150,7 @@ type playRequest struct {
 	server    string
 	joinCode  string
 	useZoom   bool
+	zoomMax   int // 0 = bez limitu
 }
 
 // play runs entirely off the UI thread: authoritative instance check,
@@ -199,7 +200,7 @@ func (a *launcherApp) play(server, joinCode string) {
 		cli: a.cli, inst: inst,
 		instances: append([]InstanceCandidate(nil), a.instances...),
 		version:   version, account: account,
-		server: server, joinCode: joinCode, useZoom: useZoom,
+		server: server, joinCode: joinCode, useZoom: useZoom, zoomMax: a.settings.ZoomMax,
 	}
 	a.gameRunning = true
 	a.updateBusyUI()
@@ -277,7 +278,7 @@ func (a *launcherApp) playInBackground(req playRequest) {
 	if req.useZoom && inst.Path != "" {
 		diagInfo("graj", "etap 2/4: instalacja/migracja wbudowanego zoomu")
 		zoomStarted := time.Now()
-		zoomStatus, zoomErr := installBuiltinZoom(inst.Path)
+		zoomStatus, zoomErr := installBuiltinZoom(inst.Path, req.zoomMax)
 		diagTimed("zoom:instalacja", zoomStarted, zoomErr)
 		if zoomErr == nil {
 			diagInfo("zoom", "status po instalacji: %s", zoomStatus.Describe())
@@ -394,7 +395,7 @@ func (a *launcherApp) launchGame(req playRequest, inst InstanceCandidate,
 		a.saveSettings()
 		setText(a.lastPlayed, "Ostatnie uruchomienie: "+a.settings.LastPlayed)
 		setText(a.gameStatus, "Status gry: uruchomiona przez oficjalny Horizon.")
-		a.setStatus("Gra uruchomiona. Miłej gry! Zoom: przytrzymaj C i kręć kółkiem myszy.")
+		a.setStatus("Gra uruchomiona. Miłej gry! Zoom: " + zoomMaxLabel(req.zoomMax) + " — przytrzymaj C i kręć kółkiem myszy.")
 	})
 }
 
@@ -1174,6 +1175,75 @@ func (a *launcherApp) applyPresetByIndex(idx int) {
 	}
 }
 
+// installZoomAsync instaluje paczkę zoomu z wybranym ustawieniem
+// (domyślnie bez limitu) i buduje ją oficjalnym CLI w tle.
+func (a *launcherApp) installZoomAsync(inst InstanceCandidate) {
+	cli := a.cli
+	zoomMax := a.settings.ZoomMax
+	a.runAsync("Instaluję wbudowany zoom…", func() (string, error) {
+		if _, err := installBuiltinZoom(inst.Path, zoomMax); err != nil {
+			return "", err
+		}
+		if cli == "" {
+			return "Zoom zainstalowany (" + zoomMaxLabel(zoomMax) + "). Zbuduje go oficjalny Horizon przy pierwszym uruchomieniu gry.", nil
+		}
+		build := runHorizonCLI(cli, 20*time.Minute,
+			horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
+		if build.Err != nil || isZoomLeftOut(build.Output) {
+			err := build.Err
+			if err == nil {
+				err = fmt.Errorf("zoom pominięty przez Horizona")
+			}
+			return zoomBuildFailureMessage(build.Output), err
+		}
+		if zoomMax == unlimitedZoomMax {
+			return "Zoom bez limitu gotowy: przytrzymaj C i kręć kółkiem — każde kręcenie przybliża bardziej.", nil
+		}
+		return "Wbudowany zoom gotowy (" + zoomMaxLabel(zoomMax) + "). W grze przytrzymaj C i kręć kółkiem myszy.", nil
+	}, func(msg string, err error) {
+		a.refreshGameSettings()
+		if err != nil {
+			a.setStatus("Budowa wbudowanego zoomu nie powiodła się.")
+			messageBox(a.hwnd, msg+"\n\nGra uruchomi się normalnie przyciskiem GRAJ — "+
+				"jeśli Horizon znów pominie zoom, zapytam, czy grać bez niego.",
+				"Wbudowany zoom", mbOK|mbIconError)
+			return
+		}
+		a.setStatus(msg)
+	})
+}
+
+// applyZoomSetting zapisuje wybór zooma (0 = bez limitu, domyślnie)
+// i aktualizuje paczkę w aktywnej instancji. Błędna wartość z pola
+// nie zmienia poprzedniego ustawienia.
+func (a *launcherApp) applyZoomSetting(value int) {
+	if !validZoomMax(value) {
+		messageBox(a.hwnd, "Opcjonalny limit musi być liczbą od 2× w górę albo „bez limitu”.",
+			"Zoom", mbOK|mbIconWarning)
+		return
+	}
+	a.settings.ZoomMax = value
+	a.saveSettings()
+	if a.zoomMaxEdit != 0 {
+		setText(a.zoomMaxEdit, zoomMaxEditText(value))
+	}
+	a.updateHomeStatus()
+	inst, ok := a.selectedInstance()
+	if !ok || inst.Path == "" {
+		a.setStatus("Zapisano zoom: " + zoomMaxLabel(value) +
+			". Paczka zaktualizuje się przy instalacji zooma albo uruchomieniu gry.")
+		a.refreshGameSettings()
+		return
+	}
+	if !a.confirmZoomTrust() {
+		a.setStatus("Zapisano zoom: " + zoomMaxLabel(value) +
+			". Paczka zaktualizuje się po zgodzie na kod natywny, najpóźniej przy GRAJ.")
+		a.refreshGameSettings()
+		return
+	}
+	a.installZoomAsync(inst)
+}
+
 func (a *launcherApp) gameSettingsAction(id int) {
 	inst, ok := a.selectedInstance()
 	switch id {
@@ -1222,6 +1292,20 @@ func (a *launcherApp) gameSettingsAction(id int) {
 		a.setStatus("Przywrócono konfigurację z kopii " + a.backups[idx] + ".")
 		a.refreshGameSettings()
 		a.updateHomeStatus()
+	case idGameZoomApply:
+		value, err := parseZoomMax(getText(a.zoomMaxEdit))
+		if err != nil {
+			messageBox(a.hwnd, err.Error(), "Zoom", mbOK|mbIconWarning)
+			return
+		}
+		a.applyZoomSetting(value)
+	case idGameZoomPreset0, idGameZoomPreset0 + 1, idGameZoomPreset0 + 2,
+		idGameZoomPreset0 + 3, idGameZoomPreset0 + 4, idGameZoomPreset0 + 5,
+		idGameZoomPreset0 + 6:
+		idx := id - idGameZoomPreset0
+		if idx >= 0 && idx < len(zoomMaxPresets) {
+			a.applyZoomSetting(zoomMaxPresets[idx])
+		}
 	case idGameZoomInstall:
 		if !ok {
 			messageBox(a.hwnd, "Brak aktywnej instancji.", "Wbudowany zoom", mbOK|mbIconInformation)
@@ -1231,35 +1315,7 @@ func (a *launcherApp) gameSettingsAction(id int) {
 			a.setStatus("Nie wyrażono zgody na zbudowanie wbudowanego zoomu.")
 			return
 		}
-		cli := a.cli
-		a.runAsync("Instaluję wbudowany zoom…", func() (string, error) {
-			if _, err := installBuiltinZoom(inst.Path); err != nil {
-				return "", err
-			}
-			if cli == "" {
-				return "Zoom zainstalowany. Zbuduje go oficjalny Horizon przy pierwszym uruchomieniu gry.", nil
-			}
-			build := runHorizonCLI(cli, 20*time.Minute,
-				horizonCLIArgs("native-build", map[string]string{"instance": inst.CLIArgName()})...)
-			if build.Err != nil || isZoomLeftOut(build.Output) {
-				err := build.Err
-				if err == nil {
-					err = fmt.Errorf("zoom pominięty przez Horizona")
-				}
-				return zoomBuildFailureMessage(build.Output), err
-			}
-			return "Wbudowany zoom gotowy. W grze przytrzymaj C i kręć kółkiem myszy — bez limitu.", nil
-		}, func(msg string, err error) {
-			a.refreshGameSettings()
-			if err != nil {
-				a.setStatus("Budowa wbudowanego zoomu nie powiodła się.")
-				messageBox(a.hwnd, msg+"\n\nGra uruchomi się normalnie przyciskiem GRAJ — "+
-					"jeśli Horizon znów pominie zoom, zapytam, czy grać bez niego.",
-					"Wbudowany zoom", mbOK|mbIconError)
-				return
-			}
-			a.setStatus(msg)
-		})
+		a.installZoomAsync(inst)
 	case idGameRefresh:
 		a.refreshGameSettings()
 		a.setStatus("Odświeżono ustawienia gry.")

@@ -3,33 +3,91 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestZoomScrollHasNoProductLimit(t *testing.T) {
-	z := builtinZoomStart
-	for i := 0; i < 60; i++ {
-		z = zoomFactorAfterScroll(z, 1)
+func TestZoomScrollNeverHitsAWall(t *testing.T) {
+	// Domyślnie bez limitu: 10 000 kroków, każdy przybliża bardziej.
+	logZ := math.Log(builtinZoomStart)
+	for i := 0; i < 10000; i++ {
+		next := zoomLogAfterScroll(logZ, 1, defaultZoomMax)
+		if !(next > logZ) || math.IsInf(next, 0) || math.IsNaN(next) {
+			t.Fatalf("krok %d: log %v -> %v", i, logZ, next)
+		}
+		logZ = next
 	}
-	if z <= 50 {
-		t.Fatalf("po 60 krokach zoom ma być daleko za 50x, jest %v", z)
+	if logZ <= math.Log(1_000_000) {
+		t.Fatalf("po 10000 kroków ma być daleko za 1 000 000x, log=%v", logZ)
 	}
-	if z <= 10000 {
-		t.Fatalf("po 60 krokach zoom ma być za 10000x, jest %v", z)
+	if f := zoomFactorFromLog(logZ); math.IsInf(f, 0) || math.IsNaN(f) || f <= 1_000_000 {
+		t.Fatalf("factor ma być skończony i ogromny: %v", f)
 	}
-	if got := zoomFactorAfterScroll(builtinZoomMaxSafety, 100); got != builtinZoomMaxSafety {
-		t.Fatalf("bezpiecznik: %v", got)
+	// Odkręcanie z bardzo dużych wartości wraca krok po kroku.
+	for i := 0; i < 10000; i++ {
+		next := zoomLogAfterScroll(logZ, -1, defaultZoomMax)
+		if !(next < logZ) {
+			t.Fatalf("odkręcanie krok %d: %v -> %v", i, logZ, next)
+		}
+		logZ = next
 	}
-	if got := zoomFactorAfterScroll(builtinZoomMin, -100); got != builtinZoomMin {
+	if math.Abs(logZ-math.Log(builtinZoomStart)) > 1e-9 {
+		t.Fatalf("powrót do startu: log=%v", logZ)
+	}
+	if got := zoomFactorAfterScroll(builtinZoomMin, -100, 0); got != builtinZoomMin {
 		t.Fatalf("minimum: %v", got)
+	}
+	// Za 50x i 1000x bez zatrzymywania się.
+	z := builtinZoomStart
+	for i := 0; i < 200; i++ {
+		z = zoomFactorAfterScroll(z, 1, 0)
+	}
+	if z <= 1000 {
+		t.Fatalf("po 200 krokach zoom ma być za 1000x, jest %v", z)
+	}
+}
+
+func TestZoomOptionalLimitOnlyWhenChosen(t *testing.T) {
+	if got := zoomLogAfterScroll(math.Log(builtinZoomStart), 10000, 50); got != math.Log(50) {
+		t.Fatalf("opcjonalny limit 50x: log=%v", got)
+	}
+	if got := zoomLogAfterScroll(math.Log(builtinZoomStart), 10000, 1000); got != math.Log(1000) {
+		t.Fatalf("opcjonalny limit 1000x: log=%v", got)
+	}
+	// Start nie przekracza limitu poniżej 4x; błędny stan wraca do startu.
+	if got := zoomLogAfterScroll(math.NaN(), 1, 2); got != math.Log(2) {
+		t.Fatalf("start przy limicie 2x: log=%v", got)
+	}
+	if defaultZoomMax != 0 || normalizeZoomMax(0) != 0 || normalizeZoomMax(-5) != 0 ||
+		normalizeZoomMax(1) != 0 || normalizeZoomMax(50) != 50 ||
+		normalizeZoomMax(1000) != 1000 {
+		t.Fatal("domyślnie bez limitu, błędne wartości wracają do bez limitu")
+	}
+	for text, want := range map[string]int{
+		"": 0, "bez limitu": 0, "0": 0, "50": 50, "1000": 1000,
+		"1 000×": 1000, "10000x": 10000,
+	} {
+		got, err := parseZoomMax(text)
+		if err != nil || got != want {
+			t.Fatalf("parseZoomMax(%q) = %d, %v; chcę %d", text, got, err, want)
+		}
+	}
+	for _, text := range []string{"abc", "1", "-50", "2.5", "999999999999"} {
+		if _, err := parseZoomMax(text); err == nil {
+			t.Fatalf("parseZoomMax(%q) ma odrzucić wartość", text)
+		}
+	}
+	if !strings.Contains(zoomMaxLabel(0), "bez limitu") ||
+		!strings.Contains(zoomMaxLabel(0), "każde kręcenie przybliża bardziej") {
+		t.Fatalf("etykieta bez limitu: %q", zoomMaxLabel(0))
 	}
 }
 
 func TestBuiltinZoomPackageContents(t *testing.T) {
-	pkg, err := builtinZoomPackage()
+	pkg, err := builtinZoomPackage(defaultZoomMax)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +111,7 @@ func TestBuiltinZoomPackageContents(t *testing.T) {
 		t.Fatal("pakiet ma być rozpoznany jako nasz")
 	}
 	// Deterministyczny: drugi pakiet identyczny bajt w bajt.
-	pkg2, _ := builtinZoomPackage()
+	pkg2, _ := builtinZoomPackage(defaultZoomMax)
 	if !bytes.Equal(pkg, pkg2) {
 		t.Fatal("pakiet zoomu ma być deterministyczny")
 	}
@@ -63,14 +121,20 @@ func TestBuiltinZoomPackageContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(src), "key.keyboard.c") ||
-		!strings.Contains(string(src), "1_000_000") {
-		t.Fatal("źródło zoomu: brak klawisza C albo bezpiecznika 1_000_000")
+		!strings.Contains(string(src), "pub const MAX: f64 = 0.0;") ||
+		strings.Contains(string(src), "MAX_SAFETY") {
+		t.Fatal("źródło zoomu: ma być klawisz C, MAX=0 (bez limitu) i brak capu 1_000_000")
+	}
+	// Linia konstrukcji Zoom zgodna z uses.json (built_at).
+	lines := strings.Split(string(src), "\n")
+	if len(lines) < 68 || !strings.Contains(lines[67], "mod_api::Zoom {") {
+		t.Fatalf("linia 68 źródła zoomu: %q", lines[67])
 	}
 }
 
 func TestInstallBuiltinZoomIdempotentAndEnabled(t *testing.T) {
 	inst := t.TempDir()
-	st, err := installBuiltinZoom(inst)
+	st, err := installBuiltinZoom(inst, defaultZoomMax)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +149,7 @@ func TestInstallBuiltinZoomIdempotentAndEnabled(t *testing.T) {
 		t.Fatalf("horizon-mods.txt: %s", mods)
 	}
 	// Idempotencja: druga instalacja bez błędu, status bez zmian.
-	st2, err := installBuiltinZoom(inst)
+	st2, err := installBuiltinZoom(inst, defaultZoomMax)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,13 +160,13 @@ func TestInstallBuiltinZoomIdempotentAndEnabled(t *testing.T) {
 	if err := setModEnabled(inst, builtinZoomModID, false); err != nil {
 		t.Fatal(err)
 	}
-	if builtinZoomStatus(inst).Enabled {
+	if builtinZoomStatus(inst, defaultZoomMax).Enabled {
 		t.Fatal("zoom powinien być wyłączony")
 	}
-	if _, err := installBuiltinZoom(inst); err != nil {
+	if _, err := installBuiltinZoom(inst, defaultZoomMax); err != nil {
 		t.Fatal(err)
 	}
-	if !builtinZoomStatus(inst).Enabled {
+	if !builtinZoomStatus(inst, defaultZoomMax).Enabled {
 		t.Fatal("zoom powinien być znów włączony")
 	}
 }
@@ -116,14 +180,14 @@ func TestInstallBuiltinZoomRefusesForeignFile(t *testing.T) {
 	if err := os.WriteFile(dest, []byte("cudzy mod, nie ruszać"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installBuiltinZoom(inst); err == nil {
+	if _, err := installBuiltinZoom(inst, defaultZoomMax); err == nil {
 		t.Fatal("instalacja ma odmówić nadpisania cudzego pliku")
 	}
 	data, _ := os.ReadFile(dest)
 	if string(data) != "cudzy mod, nie ruszać" {
 		t.Fatal("cudzy plik został nadpisany")
 	}
-	if !builtinZoomStatus(inst).Foreign {
+	if !builtinZoomStatus(inst, defaultZoomMax).Foreign {
 		t.Fatal("status ma oznaczyć obcy plik")
 	}
 }
@@ -139,7 +203,7 @@ func TestNativeBuildCLIArgs(t *testing.T) {
 // Regresja 1.2.2: paczka zoomu 1.2.1 nie miała uses.json, więc aktualny
 // Horizon odrzucał ją komunikatem „doesn't say what it uses”.
 func TestBuiltinZoomPackageHasUsesTable(t *testing.T) {
-	pkg, err := builtinZoomPackage()
+	pkg, err := builtinZoomPackage(defaultZoomMax)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +272,7 @@ func TestInstallBuiltinZoomMigratesOldPackage(t *testing.T) {
 		[]byte("mod.horizon_plus_zoom:true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := installBuiltinZoom(inst)
+	st, err := installBuiltinZoom(inst, defaultZoomMax)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,5 +318,105 @@ func TestZoomLeftOutMessageIsShortPolish(t *testing.T) {
 	other := zoomBuildFailureMessage("error: boom\nerror: boom\nerror: boom")
 	if strings.Count(other, "error: boom") != 1 {
 		t.Fatalf("powtórzone linie logu mają być deduplikowane: %q", other)
+	}
+}
+
+func TestBuiltinZoomPackageUnlimitedAndOptionalLimit(t *testing.T) {
+	pkg, err := builtinZoomPackage(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if max, known := builtinZoomPackageMax(pkg); !known || max != 0 {
+		t.Fatalf("paczka domyślna ma być bez limitu: max=%d known=%v", max, known)
+	}
+	pkg50, err := builtinZoomPackage(50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if max, known := builtinZoomPackageMax(pkg50); !known || max != 50 {
+		t.Fatalf("paczka z limitem 50: max=%d known=%v", max, known)
+	}
+	if bytes.Equal(pkg, pkg50) {
+		t.Fatal("zmiana limitu ma zmieniać paczkę (hash/status)")
+	}
+	// uses.json identyczne niezależnie od limitu (te same API).
+	readUses := func(data []byte) []byte {
+		zr, _ := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		for _, f := range zr.File {
+			if f.Name == "uses.json" {
+				rc, _ := f.Open()
+				var buf bytes.Buffer
+				buf.ReadFrom(rc)
+				rc.Close()
+				return buf.Bytes()
+			}
+		}
+		return nil
+	}
+	if !bytes.Equal(readUses(pkg), readUses(pkg50)) {
+		t.Fatal("uses.json nie może zależeć od limitu zoomu")
+	}
+}
+
+func TestInstallBuiltinZoomUpdatesOldCappedPackage(t *testing.T) {
+	inst := t.TempDir()
+	// Stara paczka z capem 1 000 000x (sprzed 1.4.1) jako nasza.
+	if _, err := installBuiltinZoom(inst, 1000); err != nil {
+		t.Fatal(err)
+	}
+	st := builtinZoomStatus(inst, 0)
+	if st.UpToDate || !st.InstalledKnown || st.InstalledMax != 1000 {
+		t.Fatalf("status ma wykryć inny limit w instancji: %+v", st)
+	}
+	if !strings.Contains(st.Describe(), "bez limitu") {
+		t.Fatalf("opis statusu: %q", st.Describe())
+	}
+	st2, err := installBuiltinZoom(inst, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st2.UpToDate || st2.InstalledMax != 0 || !st2.InstalledKnown {
+		t.Fatalf("po aktualizacji do bez limitu: %+v", st2)
+	}
+}
+
+func TestZoomSettingsDefaultUnlimitedAndMigration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	// Stare ustawienia bez pola zoom_max -> bez limitu.
+	if err := os.WriteFile(path, []byte(`{"preset":"zbalansowany"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := loadLauncherSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ZoomMax != 0 {
+		t.Fatalf("stare ustawienia: ZoomMax=%d, chcę 0 (bez limitu)", settings.ZoomMax)
+	}
+	// Zapis/odczyt opcjonalnego limitu i powrotu do bez limitu.
+	settings.ZoomMax = 1000
+	if err := saveLauncherSettings(path, settings); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadLauncherSettings(path)
+	if err != nil || loaded.ZoomMax != 1000 {
+		t.Fatalf("odczyt limitu 1000: %+v %v", loaded.ZoomMax, err)
+	}
+	loaded.ZoomMax = 0
+	if err := saveLauncherSettings(path, loaded); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = loadLauncherSettings(path)
+	if err != nil || loaded.ZoomMax != 0 {
+		t.Fatalf("powrót do bez limitu: %+v %v", loaded.ZoomMax, err)
+	}
+	// Błędna wartość w pliku naprawiana do bez limitu.
+	if err := os.WriteFile(path, []byte(`{"zoom_max":-50}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = loadLauncherSettings(path)
+	if err != nil || loaded.ZoomMax != 0 {
+		t.Fatalf("błędny zoom_max: %+v %v", loaded.ZoomMax, err)
 	}
 }

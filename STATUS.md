@@ -1,4 +1,4 @@
-# STATUS — Horizon Launcher Plus 1.4.0 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.4.1 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
@@ -8,11 +8,50 @@ z pliku `VERSION` i startuje po jego zmianie na gałęzi `main`.
 Wersja 1.2.0 nigdy nie została opublikowana jako Release (workflow w repo
 był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
 poniżej — nie publikujemy jej jako finalnej. Release **v1.3.0** jest
-opublikowany, podobnie **v1.3.1**; wersja **1.4.0** odwzorowuje
-referencyjny ciemny granatowo-fioletowy wygląd podany przez Jakuba.
-Gotowy `.exe` 1.4.0 jest przekazywany Jakubowi bezpośrednio w czacie,
-a zmiana `VERSION` na `1.4.0` ma uruchomić workflow publikujący
-Release v1.4.0.
+opublikowany, podobnie **v1.3.1**; wersja **1.4.0** odwzorowała
+referencyjny ciemny granatowo-fioletowy wygląd podany przez Jakuba,
+a **1.4.1** robi zoom praktycznie bez końca (niżej). Gotowy `.exe`
+1.4.1 jest przekazywany Jakubowi bezpośrednio w czacie, a zmiana
+`VERSION` na `1.4.1` ma uruchomić workflow publikujący Release v1.4.1.
+
+## Zoom bez limitu 1.4.1
+
+Jakub doprecyzował: „kółkiem możesz kręcić w nieskończoność żeby
+przybliżało coraz bardziej a nie że limit jest”. Wersja 1.4.1:
+
+- Domyślnie **zoom bez limitu**: przytrzymaj C i kręć kółkiem —
+  każde kręcenie przybliża bardziej, bez ściany 50×/1000×/1 000 000×.
+  Nie ma domyślnego limitu 1000×.
+- Stan zooma w modzie Rust i logice Go jest logarytmiczny (f64):
+  każdy krok kółka dodaje stałą wartość, więc po 10 000 kroków stan
+  nadal rośnie, bez inf/NaN, a odkręcanie wraca krok po kroku także
+  z bardzo dużych wartości (testy Go, Rust i Python).
+- Do API Horizona trafia skończony `factor` f32; techniczny sufit
+  1e30 chroni tylko przed inf/NaN i nie zatrzymuje stanu. Silnik
+  Horizona może wcześniej przycinać skrajne FOV przy projekcji —
+  fizycznie nieskończone FOV nie istnieje, ale limit produktowy
+  został usunięty.
+- Karta „Zoom bez limitu (C + kółko myszy)” w sekcji Ustawienia gry:
+  status, opcjonalny limit (presety Bez limitu/10×/50×/100×/500×/
+  1000×/10000× i własne pole, puste = bez limitu), przycisk
+  „Zastosuj zoom” i instalacji. Ustawienie `zoom_max` w settings.json
+  (0/brak pola = bez limitu) jest wpisywane jako stała MAX do
+  generowanej paczki .hmod; zmiana aktualizuje paczkę w instancji
+  przy zastosowaniu albo GRAJ, z kopią zapasową i bez nadpisywania
+  cudzych plików. Stara paczka z capem 1 000 000× jest wykrywana
+  i aktualizowana do trybu bez limitu.
+- Paczka zoomu podniesiona do 1.4.1; `uses.json`, pin buildu
+  Horizona i linia konstrukcji `Zoom` (src/lib.rs:68) bez zmian —
+  te same hooki i API, więc zgodność paczki zachowana.
+- Wygląd 1.4.0, profil, personalizacja i optymalizacje bez zmian.
+- Testy: Go 61/61 z `-race`, Python 55/55, Rust moda 5/5
+  (10 000 kroków w górę i w dół, opcjonalny limit, skończony factor),
+  autotest launchera, kompilacja testów pod Windows OK.
+- Lokalny `.exe` 1.4.1: 6680576 bajtów, PE32+ GUI x86-64,
+  SHA-256 `29a63d0b497ce6e8a5fc4fd1355491855e3eb583397f17a09a80d8c220a79a53`
+  (też w `dist/horizon-launcher-plus.exe.sha256`), niepodpisany.
+  GUI Windows/Wine nie zweryfikowano — test na laptopie Jakuba:
+  karta zoomu, kręcenie daleko za 50×/1000× i odkręcanie.
 
 ## Korekta zakresu i wynik
 

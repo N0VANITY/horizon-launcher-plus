@@ -491,6 +491,8 @@ const (
 	idGameRefresh     = 4506
 	idLODCombo        = 4507
 	idGameZoomInstall = 4508
+	idGameZoomApply   = 4509
+	idGameZoomPreset0 = 4510 // + indeks presetu zoomu (0..6)
 
 	idSrvList       = 4601
 	idSrvAdd        = 4602
@@ -637,7 +639,7 @@ type launcherApp struct {
 	refreshBtn    uintptr
 
 	homeInstanceCombo, homeVersionCombo, homeAccountCombo uintptr
-	homePresetCombo, joinCodeEdit                         uintptr
+	homePresetCombo, joinCodeEdit, homeZoomHint           uintptr
 
 	installStatus uintptr
 
@@ -651,7 +653,7 @@ type launcherApp struct {
 	worldCombo, datapacksList                         uintptr
 
 	gamePresetCombo, gamePresetDesc, gameCurrent uintptr
-	zoomStatus                                   uintptr
+	zoomStatus, zoomMaxEdit, zoomHint            uintptr
 	renderEdit, lodCombo, backupsList            uintptr
 
 	srvList, srvNameEdit, srvAddrEdit   uintptr
