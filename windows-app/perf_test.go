@@ -10,8 +10,10 @@ import (
 	"time"
 )
 
-// Regresja 1.3.0: GUI nie może wrócić do owner-draw/gradientów/hover,
-// timera myszy ani pełnego RedrawWindow, a start buduje tylko Start.
+// Regresja 1.3.0/1.3.1: GUI nie może wrócić do owner-draw/gradientów/
+// hover, timera myszy ani pełnego RedrawWindow, a start buduje tylko
+// Start. Personalizacja 1.3.1 ma używać natywnych ramek i płaskich
+// kolorów; alpha tylko jako opcja użytkownika.
 func TestLightweightGUIPath(t *testing.T) {
 	files := []string{"main_windows.go", "launcher_windows.go", "launcher_ui.go"}
 	var all strings.Builder
@@ -33,8 +35,11 @@ func TestLightweightGUIPath(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
-		"bsPushButton", "bsDefPushButton", "wsClipChildren",
+		"bsPushButton", "bsDefPushButton", "bsGroupBox", "wsClipChildren",
 		"wsClipSiblings", "ensureSection", "sectionBuilt",
+		"applyPersonalization", "SetLayeredWindowAttributes",
+		"1. Status gotowości", "2. Wybór gry i konto",
+		"3. Widok i gra ze znajomymi", "Personalizacja wyglądu",
 	} {
 		if !strings.Contains(src, required) {
 			t.Errorf("ścieżka GUI nie zawiera %q", required)

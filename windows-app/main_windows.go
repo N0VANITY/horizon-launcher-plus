@@ -33,9 +33,10 @@ func defWndProc(hwnd uintptr, message uint32, wparam, lparam uintptr) uintptr {
 	return r
 }
 
-// Ultralekkie tło 1.3.0: dwa płaskie prostokąty (treść + sidebar)
-// i jedna linia. Zero gradientów, kart, cieni i logo rysowanego ręcznie.
-// WS_CLIPCHILDREN sprawia, że rodzic nie maluje pod kontrolkami.
+// Ultralekkie tło: płaskie prostokąty treści i sidebara, cienka linia
+// oraz pasek akcentu z personalizacji. Zero gradientów, cieni i logo
+// rysowanego ręcznie. WS_CLIPCHILDREN sprawia, że rodzic nie maluje
+// pod kontrolkami, więc ruch myszy niczego nie odmalowuje.
 var brushCache = map[uintptr]uintptr{}
 
 func cachedBrush(color uintptr) uintptr {
@@ -56,37 +57,60 @@ func backgroundAt(hwnd uintptr) (uintptr, uintptr) {
 	if app != nil && hwnd != 0 {
 		if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
 			if app.ctls[idx].x < 208 {
-				return colSidebar, brushSidebar
+				return uintptr(currentPalette.Sidebar), brushSidebar
 			}
 		}
 	}
-	return colBG, brushBG
+	return uintptr(currentPalette.BG), brushBG
 }
 
 func ctlColor(hdc, hwnd uintptr, message uint32) uintptr {
 	proc(gdi32, "SetBkMode").Call(hdc, 1)
-	proc(gdi32, "SetTextColor").Call(hdc, uintptr(colText))
 	if message == wmCtlColorEdit || message == wmCtlColorListBox {
-		proc(gdi32, "SetBkColor").Call(hdc, uintptr(colInput))
+		proc(gdi32, "SetTextColor").Call(hdc, uintptr(currentPalette.Text))
+		proc(gdi32, "SetBkColor").Call(hdc, uintptr(currentPalette.Input))
 		return brushInput
 	}
-	if hwnd != 0 && sendMessage(hwnd, 0x0031, 0, 0) == fontEyebrow {
-		proc(gdi32, "SetTextColor").Call(hdc, uintptr(colAccent))
+	role := colorRoleNormal
+	inSidebar := false
+	if app != nil && hwnd != 0 {
+		if idx, ok := app.ctlByHwnd[hwnd]; ok && idx < len(app.ctls) {
+			role = app.ctls[idx].colorRole
+			inSidebar = app.ctls[idx].x < 208
+		}
 	}
+	text := currentPalette.Text
+	if inSidebar {
+		text = currentPalette.SidebarText
+	}
+	switch role {
+	case colorRoleAccent:
+		text = currentPalette.Accent
+	case colorRoleMuted:
+		text = currentPalette.Muted
+		if inSidebar {
+			text = currentPalette.SidebarMuted
+		}
+	}
+	proc(gdi32, "SetTextColor").Call(hdc, uintptr(text))
 	color, brush := backgroundAt(hwnd)
 	proc(gdi32, "SetBkColor").Call(hdc, color)
 	return brush
 }
 
 func drawBackground(hdc uintptr, client rect) {
-	fillRectColor(hdc, client, colBG)
+	fillRectColor(hdc, client, uintptr(currentPalette.BG))
 	if app == nil {
 		return
 	}
 	side := app.scaledRect(0, 0, 208, designH)
-	fillRectColor(hdc, side, colSidebar)
+	fillRectColor(hdc, side, uintptr(currentPalette.Sidebar))
 	edge := app.scaledRect(207, 0, 1, designH)
-	fillRectColor(hdc, edge, colBorder)
+	fillRectColor(hdc, edge, uintptr(currentPalette.Border))
+	accentSide := app.scaledRect(0, 0, 5, designH)
+	fillRectColor(hdc, accentSide, uintptr(currentPalette.Accent))
+	accentTop := app.scaledRect(208, 0, designW-208, 4)
+	fillRectColor(hdc, accentTop, uintptr(currentPalette.Accent))
 }
 
 func handleCommand(id, code int) {
@@ -258,7 +282,12 @@ func handleCommand(id, code int) {
 		idSelfTest, idBenchmark, idSystemInfo, idLogOwn, idLogReportCopy,
 		idLogReportSave, idLogClear, idLogOpenOwnDir:
 		a.logsAction(id)
-	case idSetSave, idSetPickCLI, idSetOpenData, idSetOpenHorizon:
+	case idSetThemeCombo, idSetAccentCombo, idSetFontCombo, idSetOpacityCombo:
+		if code == cbnSelChange {
+			a.applyPersonalizationFromControls()
+		}
+	case idSetSave, idSetPickCLI, idSetOpenData, idSetOpenHorizon,
+		idSetApplyPersonalization, idSetResetPersonalization:
 		a.launcherSettingsAction(id)
 	}
 }
@@ -545,16 +574,84 @@ func enableModernDPI() {
 	}
 }
 
-func applyLightTitleBar(hwnd uintptr) {
-	disabled := int32(0)
+func applyTitleBarTheme(hwnd uintptr) {
+	dark := int32(0)
+	if currentPalette.Dark {
+		dark = 1
+	}
 	proc(dwmapi, "DwmSetWindowAttribute").Call(hwnd, 20,
-		uintptr(unsafe.Pointer(&disabled)), 4) // jasny pasek tytułu
-	caption := uintptr(colSidebar)
+		uintptr(unsafe.Pointer(&dark)), 4)
+	caption := uintptr(currentPalette.Sidebar)
 	proc(dwmapi, "DwmSetWindowAttribute").Call(hwnd, 35,
 		uintptr(unsafe.Pointer(&caption)), 4)
-	text := uintptr(colText)
+	text := uintptr(currentPalette.SidebarText)
 	proc(dwmapi, "DwmSetWindowAttribute").Call(hwnd, 36,
 		uintptr(unsafe.Pointer(&text)), 4)
+}
+
+// applyWindowOpacity włącza layered alpha tylko dla <100%. Domyślne
+// 100% usuwa styl layered, więc słaby komputer nie płaci za efekt,
+// którego użytkownik nie wybrał. Bez timerów i ciągłego odmalowywania.
+func applyWindowOpacity(hwnd uintptr, settings LauncherSettings) {
+	if hwnd == 0 {
+		return
+	}
+	const (
+		wsExLayered = 0x00080000
+		lwaAlpha    = 0x00000002
+	)
+	gwlExStyle := ^uintptr(19) // -20
+	style, _, _ := proc(user32, "GetWindowLongPtrW").Call(hwnd, gwlExStyle)
+	if settings.WindowOpacity < 100 {
+		if style&wsExLayered == 0 {
+			proc(user32, "SetWindowLongPtrW").Call(hwnd, gwlExStyle,
+				style|wsExLayered)
+		}
+		proc(user32, "SetLayeredWindowAttributes").Call(hwnd, 0,
+			uintptr(windowOpacityAlpha(settings)), lwaAlpha)
+		return
+	}
+	if style&wsExLayered != 0 {
+		proc(user32, "SetLayeredWindowAttributes").Call(hwnd, 0, 255, lwaAlpha)
+		proc(user32, "SetWindowLongPtrW").Call(hwnd, gwlExStyle,
+			style&^wsExLayered)
+		// SWP_NOSIZE|SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED
+		proc(user32, "SetWindowPos").Call(hwnd, 0, 0, 0, 0, 0, 0x0037)
+	}
+}
+
+// applyPersonalization stosuje motyw/akcent/font/alpha od razu, bez
+// restartu. Odmalowanie jest jednorazowe po zmianie ustawienia.
+func (a *launcherApp) applyPersonalization() {
+	normalizePersonalization(&a.settings)
+	currentPalette = paletteForSettings(a.settings)
+	brushBG = cachedBrush(uintptr(currentPalette.BG))
+	brushSidebar = cachedBrush(uintptr(currentPalette.Sidebar))
+	brushInput = cachedBrush(uintptr(currentPalette.Input))
+	userFontScale = fontScaleForSettings(a.settings)
+	if fontNormal != 0 {
+		oldFonts := []uintptr{fontNormal, fontBold, fontTitle, fontBig,
+			fontNav, fontSmall, fontEyebrow, fontLogo}
+		createFonts()
+		for _, c := range a.ctls {
+			sendMessage(c.hwnd, wmSetFont, fontForRole(c.fontRole), 0)
+		}
+		for _, old := range oldFonts {
+			if old != 0 {
+				proc(gdi32, "DeleteObject").Call(old)
+			}
+		}
+	}
+	if a.hwnd != 0 {
+		applyTitleBarTheme(a.hwnd)
+		applyWindowOpacity(a.hwnd, a.settings)
+		proc(user32, "InvalidateRect").Call(a.hwnd, 0, 1)
+		for _, c := range a.ctls {
+			if c.visible {
+				proc(user32, "InvalidateRect").Call(c.hwnd, 0, 0)
+			}
+		}
+	}
 }
 
 // ---------- start ----------
@@ -592,10 +689,6 @@ func main() {
 	if uiScale <= 0 {
 		uiScale = 1
 	}
-	createFonts()
-	brushBG = makeBrush(colBG)
-	brushSidebar = makeBrush(colSidebar)
-	brushInput = makeBrush(colInput)
 	env := envMap()
 	home, _ := os.UserHomeDir()
 	// Log diagnostyczny startuje jako pierwszy — każdy kolejny etap
@@ -613,6 +706,14 @@ func main() {
 	}
 	app = &launcherApp{env: env, home: home, settings: settings,
 		settingsFile: settingsFile, prevCrash: prevCrash, startedAt: processStartedAt}
+	// Personalizacja przed pierwszym oknem: motyw, akcent i czcionka
+	// obowiązują od razu, bez przebudowy kontrolek po starcie.
+	currentPalette = paletteForSettings(settings)
+	userFontScale = fontScaleForSettings(settings)
+	createFonts()
+	brushBG = cachedBrush(uintptr(currentPalette.BG))
+	brushSidebar = cachedBrush(uintptr(currentPalette.Sidebar))
+	brushInput = cachedBrush(uintptr(currentPalette.Input))
 	watchdogStop := make(chan struct{})
 	startWatchdog(watchdogStop)
 	defer close(watchdogStop)
@@ -659,7 +760,8 @@ func main() {
 	}
 	diagInfo("start", "okno główne utworzone w %s od startu procesu",
 		time.Since(processStartedAt).Round(time.Millisecond))
-	applyLightTitleBar(hwnd)
+	applyTitleBarTheme(hwnd)
+	applyWindowOpacity(hwnd, settings)
 	var client rect
 	proc(user32, "GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&client)))
 	app.layoutControls(client.Right, client.Bottom)

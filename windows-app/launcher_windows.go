@@ -42,6 +42,7 @@ const (
 	bsPushButton    = 0x00000000
 	bsDefPushButton = 0x00000001
 	bsAutoCheckbox  = 0x00000003
+	bsGroupBox      = 0x00000007
 	bsLeft          = 0x00000100
 	esMultiline     = 0x00000004
 	esAutoVScroll   = 0x00000040
@@ -92,35 +93,24 @@ const (
 	swShow = 5
 )
 
-// Kolory (COLORREF = BGR). Ultralekkie, płaskie, jasne GUI 1.3.0:
-// standardowe kontrolki Win32, zero gradientów/cieni/hover. Jasne tło
-// pasuje do natywnych przycisków Windows, więc nic nie trzeba rysować
-// ręcznie i ruch myszy nie wywołuje żadnego odmalowania.
-const (
-	colBG      = 0xF3F3F3 // RGB(243,243,243)
-	colSidebar = 0xE7E7E7 // RGB(231,231,231)
-	colPanel   = 0xFFFFFF
-	colPanel2  = 0xFFFFFF
-	colPanelHi = 0xFFFFFF
-	colInput   = 0xFFFFFF
-	colBorder  = 0xC8C8C8 // RGB(200,200,200)
-	colAccent  = 0xB45A00 // RGB(0,90,180) — tylko tekst akcentu
-	colAccent2 = 0xB45A00
-	colMint    = 0x3C7A1E // RGB(30,122,60)
-	colText    = 0x1A1A1A // RGB(26,26,26)
-	colMuted   = 0x5A5A5A // RGB(90,90,90)
-	colFaint   = 0x767676
-	colGreen   = 0x3C7A1E
-	colOrange  = 0x0066CC
-	colRed     = 0x1E1EC8
-)
-
+// Kolory (COLORREF = BGR) pochodzą z personalizacji 1.3.1, ale nadal
+// są wyłącznie płaskie: standardowe kontrolki Win32, zero gradientów,
+// cieni, obrazów tła i hover. Zmiana motywu odmalowuje okno raz;
+// ruch myszy nie wywołuje żadnego odmalowania.
 var (
+	currentPalette                                    = paletteForSettings(defaultLauncherSettings())
 	brushBG, brushSidebar, brushInput                 uintptr
 	fontNormal, fontBold, fontTitle, fontBig, fontNav uintptr
 	fontSmall, fontEyebrow, fontLogo                  uintptr
 	appInstance                                       uintptr
 	uiScale                                           = 1.0
+	userFontScale                                     = 1.0
+)
+
+const (
+	colorRoleNormal = iota
+	colorRoleMuted
+	colorRoleAccent
 )
 
 const (
@@ -322,7 +312,7 @@ func makeFontWeight(height, weight int32) uintptr {
 }
 
 func scaledFontSize(size float64) int32 {
-	h := int32(size*uiScale + 0.5)
+	h := int32(size*uiScale*userFontScale + 0.5)
 	if h < 9 {
 		h = 9
 	}
@@ -507,24 +497,31 @@ const (
 	idLogClear      = 4712
 	idLogOpenOwnDir = 4713
 
-	idSetSave        = 4801
-	idSetPickCLI     = 4802
-	idSetOpenData    = 4803
-	idSetOpenHorizon = 4804
-	idSetWhileCombo  = 4805
-	idSetCheckUpd    = 4806
-	idSetPresetCombo = 4807
+	idSetSave                 = 4801
+	idSetPickCLI              = 4802
+	idSetOpenData             = 4803
+	idSetOpenHorizon          = 4804
+	idSetWhileCombo           = 4805
+	idSetCheckUpd             = 4806
+	idSetPresetCombo          = 4807
+	idSetThemeCombo           = 4808
+	idSetAccentCombo          = 4809
+	idSetFontCombo            = 4810
+	idSetOpacityCombo         = 4811
+	idSetApplyPersonalization = 4812
+	idSetResetPersonalization = 4813
 )
 
 // ---------- stan aplikacji ----------
 
 type ctl struct {
-	hwnd     uintptr
-	section  int // -1 = zawsze widoczna (sidebar/status)
-	x, y     int32
-	w, h     int32
-	fontRole int
-	visible  bool
+	hwnd      uintptr
+	section   int // -1 = zawsze widoczna (sidebar/status)
+	x, y      int32
+	w, h      int32
+	fontRole  int
+	colorRole int
+	visible   bool
 	// Ostatni zastosowany prostokąt — layout pomija niezmienione kontrolki.
 	lastX, lastY, lastW, lastH int32
 	laidOut                    bool
@@ -621,6 +618,7 @@ type launcherApp struct {
 	logEdit uintptr
 
 	setCLIEdit, setWhileCombo, setCheckUpd, setPresetCombo, aboutEdit uintptr
+	setThemeCombo, setAccentCombo, setFontCombo, setOpacityCombo      uintptr
 
 	mu      sync.Mutex
 	pending []jobDone
@@ -656,6 +654,12 @@ func (a *launcherApp) trackAlways(hwnd uintptr, x, y, w, h int32) uintptr {
 	a.register(hwnd, -1, x, y, w, h)
 	a.ctls[len(a.ctls)-1].visible = true // sidebar tworzony z wsVisible
 	return hwnd
+}
+
+func (a *launcherApp) setColorRole(hwnd uintptr, role int) {
+	if idx, ok := a.ctlByHwnd[hwnd]; ok && idx < len(a.ctls) {
+		a.ctls[idx].colorRole = role
+	}
 }
 
 // layoutControls skaluje układ projektowy do rozmiaru okna, ale rusza
@@ -707,10 +711,10 @@ func (a *launcherApp) layoutControls(clientW, clientH int32) {
 			fontNav, fontSmall, fontEyebrow, fontLogo}
 		uiScale = scale
 		createFonts()
+		// Wszystkie istniejące kontrolki, także ukrytych sekcji:
+		// stare uchwyty fontów są zaraz usuwane.
 		for _, c := range a.ctls {
-			if c.section == -1 || c.section == a.section {
-				sendMessage(c.hwnd, wmSetFont, fontForRole(c.fontRole), 0)
-			}
+			sendMessage(c.hwnd, wmSetFont, fontForRole(c.fontRole), 0)
 		}
 		for _, old := range oldFonts {
 			if old != 0 {
@@ -1024,9 +1028,22 @@ func (a *launcherApp) title(section int, text string) {
 	setFont(eyebrow, fontEyebrow)
 	// register() odczytało rolę fontu przed podmianą na eyebrow — popraw ją.
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleEyebrow
+	a.setColorRole(eyebrow, colorRoleAccent)
 	hwnd := a.label(section, text, contentX, 28, contentW, 38, true)
 	setFont(hwnd, fontTitle)
 	a.ctls[len(a.ctls)-1].fontRole = fontRoleTitle
+}
+
+// group tworzy natywną ramkę BS_GROUPBOX. Powstaje przed kontrolkami
+// w środku, więc te ostatnie są wyżej w kolejności Z. Ramka tylko
+// porządkuje układ — nie rysujemy jej ręcznie i nie reaguje na hover.
+func (a *launcherApp) group(section int, text string, x, y, w, h int32) uintptr {
+	hwnd := createWindowEx(0, "BUTTON", text, wsChild|bsGroupBox,
+		x, y, w, h, a.hwnd, 0)
+	setFont(hwnd, fontBold)
+	a.register(hwnd, section, x, y, w, h)
+	a.setColorRole(hwnd, colorRoleAccent)
+	return hwnd
 }
 
 // button tworzy standardowy przycisk Win32. Zero owner-draw, gradientów

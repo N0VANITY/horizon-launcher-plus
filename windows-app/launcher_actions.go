@@ -1600,6 +1600,31 @@ func (a *launcherApp) showLocalLog(path string) {
 
 // ---------- Ustawienia launchera ----------
 
+func (a *launcherApp) readPersonalizationControls() {
+	if idx := comboSel(a.setThemeCombo); idx >= 0 && idx < len(themeOptions) {
+		a.settings.Theme = themeOptions[idx].Key
+	}
+	if idx := comboSel(a.setAccentCombo); idx >= 0 && idx < len(accentOptions) {
+		a.settings.Accent = accentOptions[idx].Key
+	}
+	if idx := comboSel(a.setFontCombo); idx >= 0 && idx < len(fontSizeOptions) {
+		a.settings.FontSize = fontSizeOptions[idx].Key
+	}
+	if idx := comboSel(a.setOpacityCombo); idx >= 0 && idx < len(windowOpacityOptions) {
+		a.settings.WindowOpacity = windowOpacityOptions[idx]
+	}
+	normalizePersonalization(&a.settings)
+}
+
+// applyPersonalizationFromControls zapisuje wybór i stosuje go od razu,
+// bez restartu launchera.
+func (a *launcherApp) applyPersonalizationFromControls() {
+	a.readPersonalizationControls()
+	a.saveSettings()
+	a.applyPersonalization()
+	a.setStatus("Zastosowano personalizację wyglądu.")
+}
+
 func (a *launcherApp) launcherSettingsAction(id int) {
 	switch id {
 	case idSetPickCLI:
@@ -1627,12 +1652,22 @@ func (a *launcherApp) launcherSettingsAction(id int) {
 		if idx := comboSel(a.setPresetCombo); idx >= 0 && idx < len(presets) {
 			a.settings.Preset = presets[idx].Key
 		}
+		a.readPersonalizationControls()
 		a.saveSettings()
+		a.applyPersonalization()
 		a.refreshPresetControls()
 		a.updateHomeStatus()
 		a.setStatus("Zapisano ustawienia launchera.")
 		messageBox(a.hwnd, "Ustawienia zapisane w:\n"+a.settingsFile,
 			"Ustawienia", mbOK|mbIconInformation)
+	case idSetApplyPersonalization:
+		a.applyPersonalizationFromControls()
+	case idSetResetPersonalization:
+		resetPersonalization(&a.settings)
+		a.refreshPersonalizationControls()
+		a.saveSettings()
+		a.applyPersonalization()
+		a.setStatus("Przywrócono domyślną personalizację wyglądu.")
 	case idSetOpenData:
 		dir := launcherDataDir(a.env, a.home)
 		_ = os.MkdirAll(dir, 0o755)

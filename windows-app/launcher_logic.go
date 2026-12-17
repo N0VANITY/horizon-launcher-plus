@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.3.0"
+const launcherVersion = "1.3.1"
 const launcherName = "Horizon Launcher Plus"
 
 // ---------- ustawienia launchera (lokalne) ----------
@@ -54,6 +54,10 @@ type LauncherSettings struct {
 	WhilePlaying         string           `json:"while_playing"` // stay | minimize
 	HorizonCLIPath       string           `json:"horizon_cli_path"`
 	CheckUpdatesOnStart  bool             `json:"check_updates_on_start"`
+	Theme                string           `json:"theme,omitempty"`
+	Accent               string           `json:"accent,omitempty"`
+	FontSize             string           `json:"font_size,omitempty"`
+	WindowOpacity        int              `json:"window_opacity,omitempty"`
 	LastPlayed           string           `json:"last_played"`
 	LastInstancePlayed   string           `json:"last_instance_played"`
 	LocalServers         []Server         `json:"local_servers,omitempty"`
@@ -70,7 +74,8 @@ type Server struct {
 
 func defaultLauncherSettings() LauncherSettings {
 	return LauncherSettings{Preset: "zbalansowany", WhilePlaying: "stay",
-		CheckUpdatesOnStart: true}
+		CheckUpdatesOnStart: true, Theme: defaultTheme, Accent: defaultAccent,
+		FontSize: defaultFontSize, WindowOpacity: defaultWindowOpacity}
 }
 
 // launcherDataDir: %APPDATA%\HorizonLauncherPlus (Windows),
@@ -131,6 +136,7 @@ func migrateLauncherSettings(settings *LauncherSettings) {
 	if settings.SelectedInstanceCLI == "" && settings.SelectedInstanceName == "Horizon" {
 		settings.SelectedInstanceCLI = "Horizon"
 	}
+	normalizePersonalization(settings)
 }
 
 var settingsWriteMu sync.Mutex

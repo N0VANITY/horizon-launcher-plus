@@ -1,17 +1,18 @@
-# STATUS — Horizon Launcher Plus 1.3.0 (pełny launcher)
+# STATUS — Horizon Launcher Plus 1.3.1 (pełny launcher)
 
 Data: 2026-12-17. Kod jest opublikowany w repozytorium
 `komputerowy/horizon-launcher-plus`. **Kod w repozytorium to nie to samo
-co pobieralny plik**: gotowy `.exe` pojawia się w GitHub Releases dopiero
-po uruchomieniu workflow budowania (czyta wersję z pliku `VERSION`).
+co pobieralny plik**: gotowy `.exe` pojawia się w GitHub Releases po
+uruchomieniu automatycznego workflow budowania, który czyta wersję
+z pliku `VERSION` i startuje po jego zmianie na gałęzi `main`.
 Wersja 1.2.0 nigdy nie została opublikowana jako Release (workflow w repo
 był jeszcze stary, z wersją 1.1.0 na sztywno) i miała błąd GRAJ opisany
-poniżej — nie publikujemy jej jako finalnej; poprawnym wydaniem jest
-**v1.2.2** (v1.2.1 opublikowano, ale Horizon odrzucał jej zoom —
-patrz „Naprawa 1.2.2”). Wersja 1.3.0 (pełna przebudowa GUI i
-odświeżania pod najsłabsze komputery, patrz niżej) jest przekazywana
-Jakubowi jako gotowy `.exe` bezpośrednio w czacie, bez GitHuba i bez
-workflow. Release v1.3.0 nie istnieje.
+poniżej — nie publikujemy jej jako finalnej. Release **v1.3.0** jest
+opublikowany; wersja **1.3.1** porządkuje ekran Start i dodaje
+personalizację wyglądu przy zachowaniu ultralekkiego GUI z 1.3.0.
+Gotowy `.exe` 1.3.1 jest przekazywany Jakubowi bezpośrednio w czacie,
+a zmiana `VERSION` na `1.3.1` ma uruchomić workflow publikujący
+Release v1.3.1.
 
 ## Korekta zakresu i wynik
 
@@ -21,18 +22,58 @@ Zbudowano więc nowy program będący głównym punktem wejścia do gry, w któr
 mody są jedną z dziewięciu sekcji:
 
 - **`dist/horizon-launcher-plus.exe`** — PE32+ executable (GUI) x86-64,
-  6589952 bajtów (6,3 MiB), Go 1.22, Win32 bez CGO,
-  ultralekki jasny polski interfejs ze standardowymi kontrolkami
-  Win32, nawigacją boczną, ikoną i VERSIONINFO 1.3.0.
-- SHA-256 lokalnej budowy: `830991bcbee3deb8d40eceac1a795920d41f8ce4ef6d0b7113d2db5bceba921b`
+  6612480 bajtów (6,3 MiB), Go 1.22, Win32 bez CGO,
+  ultralekki polski interfejs ze standardowymi kontrolkami
+  Win32, nawigacją boczną, ikoną i VERSIONINFO 1.3.1.
+- SHA-256 lokalnej budowy: `fa325bb1feccc6452cecd46c9e82600e81695de5a7e238391746d7f9ee348dd4`
   (też w `dist/horizon-launcher-plus.exe.sha256`). Budowa w GitHub Actions
   może mieć inną sumę; wiążąca jest suma dołączona do Release.
 - Plik jest **niepodpisany** — SmartScreen: „Więcej informacji → Uruchom
   mimo to".
 - Autotest: `horizon-launcher-plus.exe --selftest` zapisuje
   `horizon-launcher-plus-selftest.txt` obok programu.
-- Zrzut GUI 1.3.0: brak (Wine niedostępny w środowisku budowy);
-  wygląd i brak mrugania wymagają testu na Windows Jakuba.
+- Zrzut GUI 1.3.1: brak (Wine niedostępny w środowisku budowy);
+  wygląd, personalizacja i brak mrugania wymagają testu na Windows Jakuba.
+
+## Porządek i personalizacja 1.3.1
+
+Po podglądzie 1.3.0 Jakub poprosił o bardziej przejrzyste, ładnie
+poustawiane okno i ustawienia personalizacji, żeby launcher nie
+wyglądał tak surowo. Wersja 1.3.1:
+
+- Ekran Start ma trzy natywne ramki grup: „1. Status gotowości”,
+  „2. Wybór gry i konto” oraz „3. Widok i gra ze znajomymi”.
+  Instancja/build/konto są w wyrównanych kolumnach, GRAJ jest duży
+  po lewej, akcje konta tworzą równą siatkę 2×2 po prawej, a preset
+  widoku i dołączanie kodem mają dwie równe kolumny. Dodano krótką
+  podpowiedź zoomu C + kółko.
+- Domyślny wygląd to zielony motyw Minecraft z zielonym akcentem,
+  paskiem akcentu przy sidebarze/górze treści i kolorowymi nagłówkami
+  sekcji oraz ramek. Nadal tylko płaskie kolory i standardowe
+  kontrolki Win32: bez owner-draw, gradientów, cieni, obrazów tła,
+  animacji, hover i timera myszy.
+- Sekcja „Ustawienia launchera” ma ramki „Podstawowe” i
+  „Personalizacja wyglądu”. Personalizacja obejmuje motyw
+  Jasny/Ciemny/Zielony (Minecraft)/Fioletowy, akcent
+  niebieski/zielony/fioletowy/pomarańczowy/różowy, czcionkę
+  Mała/Normalna/Duża, przejrzystość okna 100/95/90/85/80% oraz
+  przyciski zastosowania i resetu. Wybór działa od razu bez restartu
+  i zapisuje się w `settings.json`; stare ustawienia bez nowych pól
+  dostają bezpieczne domyślne, a nieprawidłowe wartości są naprawiane.
+- Przejrzystość domyślnie wynosi 100% i wtedy styl layered jest
+  wyłączony. Niższe wartości włączają layered alpha tylko na życzenie
+  użytkownika, z ostrzeżeniem o możliwym obciążeniu słabego komputera.
+- Funkcje zachowane bez zmian: legalne logowanie przez oficjalny
+  Horizon, prawdziwe instancje, GRAJ, wbudowany zoom C + kółko
+  z `uses.json` (paczka zoomu celowo nadal 1.3.0), mody/konwersja,
+  presety LOD, serwery, logi i raport. Bez non-premium.
+- Testy: Go 55/55 z `-race` (w tym personalizacja: domyślne,
+  migracja starego JSON, walidacja, zapis/odczyt, reset i kontrast
+  palet), Python 55/55, autotest launchera i modów OK, kompilacja
+  testów pod Windows OK. `go vet` dla Windows zgłasza tylko dwa
+  wcześniejsze ostrzeżenia `unsafe.Pointer` przy DPI/min-max.
+- Nie potwierdzono jeszcze wyglądu ani braku mrugania na laptopie
+  Jakuba — to rozstrzyga jego test.
 
 ## Pełna przebudowa 1.3.0 po teście na słabym laptopie
 
