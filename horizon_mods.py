@@ -212,7 +212,9 @@ def check_archive(zf: zipfile.ZipFile, limits: Limits = DEFAULT_LIMITS) -> Archi
     for info in infos:
         name = info.filename
         seen[name] = seen.get(name, 0) + 1
-        problem = _entry_path_problem(name)
+        # Na Windows zipfile normalizuje backslashe w filename, ale surowa
+        # nazwa z archiwum zostaje w orig_filename.
+        problem = _entry_path_problem(info.orig_filename or name)
         if problem:
             chk.errors.append(problem)
         # Symlink unixowy: typ pliku 0o120000 w external_attr.
