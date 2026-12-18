@@ -1,0 +1,48 @@
+name: CI (testy na każdy push)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v4
+      - name: Zainstaluj Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+          cache: false
+      - name: Zainstaluj Pythona
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Testy Pythona
+        run: python -m unittest discover -s tests -v
+      - name: gofmt
+        working-directory: windows-app
+        shell: pwsh
+        run: |
+          $files = gofmt -l .
+          if ($files) { throw "Pliki niezgodne z gofmt: $files" }
+      - name: go vet
+        working-directory: windows-app
+        run: go vet ./...
+      - name: Testy Go
+        working-directory: windows-app
+        run: go test ./...
+      - name: Kompilacja Windows (bez publikowania)
+        working-directory: windows-app
+        shell: pwsh
+        run: |
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o "$env:RUNNER_TEMP\horizon-launcher-plus.exe" .
