@@ -1734,3 +1734,26 @@ func (a *launcherApp) launcherSettingsAction(id int) {
 		openPath(dir)
 	}
 }
+
+// checkSelfUpdateInBackground pyta GitHub o nowsze wydanie launchera.
+// Cicho przy błędzie sieci i gdy wersja jest aktualna; gdy jest nowsza,
+// pokazuje status i proponuje otwarcie strony wydania. Nic nie pobiera sam.
+func (a *launcherApp) checkSelfUpdateInBackground() {
+	go func() {
+		info, err := checkSelfUpdate(nil, "", launcherVersion)
+		if err != nil || info == nil {
+			return
+		}
+		a.postToUI(func(string, error) {
+			a.setStatus("Dostępna nowa wersja launchera: " + info.Version +
+				" (masz " + launcherVersion + ").")
+			if confirmBox(a.hwnd, "Nowa wersja Horizon Launcher Plus",
+				"Jest dostępna wersja "+info.Version+", a masz "+launcherVersion+
+					".\n\nOtworzyć stronę wydania, żeby pobrać nowy plik?") {
+				if info.ReleasePage != "" {
+					openURL(info.ReleasePage)
+				}
+			}
+		})
+	}()
+}

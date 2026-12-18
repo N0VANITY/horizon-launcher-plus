@@ -98,6 +98,7 @@ func buildLauncherWindow(hwnd uintptr) {
 	a.switchSection(secStart)
 	// Dopiero po WM_CREATE/pokazaniu okna: etapowe odświeżanie w tle.
 	a.postToUI(func(string, error) { a.refreshAll(true) })
+	a.checkSelfUpdateInBackground()
 }
 
 // ensureSection buduje sekcję przy pierwszym wejściu i wypełnia ją
